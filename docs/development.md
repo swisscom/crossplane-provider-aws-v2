@@ -76,6 +76,11 @@ coding agents follow.
   `importer: …`, `docs: …`. Body explains why. Sign off (`git commit -s`,
   [DCO](../DCO)). One logical change per commit; generated files go in the
   same commit as their cause.
+- **No AI attribution**: don't add a `Co-authored-by` trailer (or similar)
+  for AI agents, even when the tool adds one by default. Following the
+  [Crossplane AI contribution policy](https://github.com/crossplane/crossplane/blob/main/AI_POLICY.md),
+  such trailers pollute contributor statistics; the human committer owns
+  the change.
 - **Write for outside readers**: commit messages, docs and code comments
   must make sense to someone who sees only the repository (the project is
   public). State what changed and why; don't refer to chats, review

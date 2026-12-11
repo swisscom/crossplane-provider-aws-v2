@@ -2,7 +2,8 @@
 
 A native (no Terraform) [Crossplane](https://crossplane.io/) provider for AWS.
 
-- crossplane-runtime v2, Crossplane v2 (safe-start)
+- crossplane-runtime v2, Crossplane v2 (safe-start: kinds can be
+  [activated selectively](#activating-only-the-kinds-you-need))
 - AWS SDK for Go v2 only
 - **namespaced managed resources only**; credentials from a namespaced
   `ProviderConfig` or a cluster-wide `ClusterProviderConfig`
@@ -39,6 +40,33 @@ crossplane xpkg push \
 
 The version comes from `git describe --tags`, so build from a clone with
 tags and full history (in CI: no shallow clone).
+
+### Activating only the kinds you need
+
+The provider supports Crossplane's
+[safe-start](https://docs.crossplane.io/latest/managed-resources/managed-resource-activation-policies/):
+its kinds are installed as inactive `ManagedResourceDefinition`s, and a
+CRD and its controller only start once a `ManagedResourceActivationPolicy`
+(MRAP) activates the kind:
+
+```yaml
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: aws2
+spec:
+  activate:
+  - "*.rds.aws2.crossplane.io"            # all kinds of a service
+  - dbclusters.docdb.aws2.crossplane.io   # a single kind
+```
+
+- The Crossplane Helm chart creates a `default` MRAP that activates
+  everything (`provider.defaultActivations: ["*"]`). Set it to `[]` (and
+  delete an existing `default` MRAP) for activation to be selective.
+- Activation is one-way: an `Active` MRD can't become `Inactive`, so
+  removing a pattern from an MRAP doesn't remove installed CRDs.
+- Providers without safe-start (e.g. crossplane-contrib/provider-aws v1)
+  always get all their kinds activated, whatever the MRAPs say.
 
 ## Project layout
 

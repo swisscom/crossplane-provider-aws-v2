@@ -23,9 +23,11 @@ package generator
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	ttpl "text/template"
@@ -231,6 +233,15 @@ type ServiceConfig struct {
 	// ClientOperations are SDK operations added to the Client interface of
 	// a kind's controller, keyed by kind, e.g. for hand-written code.
 	ClientOperations map[string][]string `json:"clientOperations,omitempty"`
+	// Fake generates internal/clients/<svc>/fake/zz_fake.go, a mock of the
+	// Client interfaces of all kinds of the service. Default true; services
+	// whose tests use a hand-written fake set it to false.
+	Fake *bool `json:"fake,omitempty"`
+}
+
+// GenerateFake returns whether the fake client of the service is generated.
+func (c *ServiceConfig) GenerateFake() bool {
+	return c.Fake == nil || *c.Fake
 }
 
 // ServiceConfigPath returns the path of the codegen.yaml of a service.
@@ -249,6 +260,35 @@ func ReadServiceConfig(root, svc string) (*ServiceConfig, error) {
 		return nil, err
 	}
 	return c, yaml.Unmarshal(b, c)
+}
+
+type fakeVars struct {
+	templateset.MetaVars
+	// Operations are the operations of the Client interfaces of all kinds,
+	// sorted by name.
+	Operations []*awssdkmodel.Operation
+}
+
+// clientOperations returns the operations of the Client interface of a
+// kind, as controller.go.tpl declares it.
+func clientOperations(crd *ackmodel.CRD, extra []*awssdkmodel.Operation) []*awssdkmodel.Operation {
+	var ops []*awssdkmodel.Operation
+	switch {
+	case crd.Ops.ReadOne != nil:
+		ops = append(ops, crd.Ops.ReadOne)
+	case crd.Ops.GetAttributes != nil:
+		ops = append(ops, crd.Ops.GetAttributes)
+	case crd.Ops.ReadMany != nil:
+		ops = append(ops, crd.Ops.ReadMany)
+	}
+	ops = append(ops, crd.Ops.Create)
+	if crd.Ops.Update != nil && crd.Ops.Update.ExportedName != crd.Ops.Create.ExportedName {
+		ops = append(ops, crd.Ops.Update)
+	}
+	if crd.Ops.Delete != nil {
+		ops = append(ops, crd.Ops.Delete)
+	}
+	return append(ops, extra...)
 }
 
 type setupVars struct {
@@ -298,6 +338,7 @@ func render(m *ackmodel.Model, o Options) (map[string][]byte, error) { //nolint:
 		}
 	}
 
+	fakeOps := map[string]*awssdkmodel.Operation{}
 	for _, crd := range crds {
 		v, err := crd.GetStorageVersion(mv.APIVersion)
 		if err != nil {
@@ -312,6 +353,9 @@ func render(m *ackmodel.Model, o Options) (map[string][]byte, error) { //nolint:
 			}
 			vars.ClientOps = append(vars.ClientOps, op)
 		}
+		for _, op := range clientOperations(crd, vars.ClientOps) {
+			fakeOps[op.ExportedName] = op
+		}
 		files := map[string]string{
 			filepath.Join("apis", svc, v, "zz_"+strcase.ToSnake(crd.Kind)+".go"):               "apis/crd.go.tpl",
 			filepath.Join("internal", "controller", svc, crd.Names.Lower, "zz_controller.go"):  "controller/controller.go.tpl",
@@ -321,6 +365,15 @@ func render(m *ackmodel.Model, o Options) (map[string][]byte, error) { //nolint:
 			if err := ts.Add(out, tpl, vars); err != nil {
 				return nil, err
 			}
+		}
+	}
+	if sc.GenerateFake() {
+		fv := &fakeVars{MetaVars: mv}
+		for _, name := range slices.Sorted(maps.Keys(fakeOps)) {
+			fv.Operations = append(fv.Operations, fakeOps[name])
+		}
+		if err := ts.Add(filepath.Join("internal", "clients", svc, "fake", "zz_fake.go"), "fake/fake.go.tpl", fv); err != nil {
+			return nil, err
 		}
 	}
 	sv := &setupVars{MetaVars: mv, ModulePath: ModulePath, CRDs: crds}

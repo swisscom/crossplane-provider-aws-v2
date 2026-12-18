@@ -82,7 +82,7 @@ func observedRule(f ...func(*svcsdktypes.SecurityGroupRule)) func(context.Contex
 	}
 }
 
-func newTestExternal(m *fake.MockEC2Client) *external {
+func newTestExternal(m *fake.MockClient) *external {
 	return newExternal(nil, m, []option{setupExternal})
 }
 
@@ -125,7 +125,7 @@ func TestObserve(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			obs, err := newTestExternal(&fake.MockEC2Client{MockDescribeSecurityGroupRules: tc.describe}).Observe(context.Background(), tc.cr)
+			obs, err := newTestExternal(&fake.MockClient{MockDescribeSecurityGroupRules: tc.describe}).Observe(context.Background(), tc.cr)
 			if (err != nil) != tc.isErr {
 				t.Fatalf("Observe() error = %v, wantErr %v", err, tc.isErr)
 			}
@@ -182,7 +182,7 @@ func TestCreate(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			m := &fake.MockEC2Client{MockAuthorizeSecurityGroupEgress: func(context.Context, *svcsdk.AuthorizeSecurityGroupEgressInput) (*svcsdk.AuthorizeSecurityGroupEgressOutput, error) {
+			m := &fake.MockClient{MockAuthorizeSecurityGroupEgress: func(context.Context, *svcsdk.AuthorizeSecurityGroupEgressInput) (*svcsdk.AuthorizeSecurityGroupEgressOutput, error) {
 				return &svcsdk.AuthorizeSecurityGroupEgressOutput{SecurityGroupRules: []svcsdktypes.SecurityGroupRule{{SecurityGroupRuleId: aws.String(testRule)}}}, nil
 			}}
 			_, err := newTestExternal(m).Create(context.Background(), tc.cr)
@@ -215,7 +215,7 @@ func TestCreate(t *testing.T) {
 
 func TestUpdate(t *testing.T) {
 	cr := rule(withExternalName, func(cr *svcapitypes.SecurityGroupEgressRule) { cr.Spec.ForProvider.ToPort = aws.Int64(444) })
-	m := &fake.MockEC2Client{}
+	m := &fake.MockClient{}
 	if _, err := newTestExternal(m).Update(context.Background(), cr); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
@@ -249,7 +249,7 @@ func TestDelete(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			m := &fake.MockEC2Client{MockRevokeSecurityGroupEgress: func(context.Context, *svcsdk.RevokeSecurityGroupEgressInput) (*svcsdk.RevokeSecurityGroupEgressOutput, error) {
+			m := &fake.MockClient{MockRevokeSecurityGroupEgress: func(context.Context, *svcsdk.RevokeSecurityGroupEgressInput) (*svcsdk.RevokeSecurityGroupEgressOutput, error) {
 				return &svcsdk.RevokeSecurityGroupEgressOutput{}, tc.err
 			}}
 			_, err := newTestExternal(m).Delete(context.Background(), rule(withExternalName))
@@ -424,7 +424,7 @@ func TestAdoptExisting(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			g := tc.rules
 			rec := &recorder{}
-			e := &adoptingExternal{external: newTestExternal(&fake.MockEC2Client{MockDescribeSecurityGroupRules: g.mock}), record: rec}
+			e := &adoptingExternal{external: newTestExternal(&fake.MockClient{MockDescribeSecurityGroupRules: g.mock}), record: rec}
 
 			obs, err := e.Observe(context.Background(), tc.cr)
 
@@ -462,7 +462,7 @@ func TestAdoptExisting(t *testing.T) {
 
 func TestAdoptingWrapper(t *testing.T) {
 	rec := &recorder{}
-	got, ok := adoptingWrapper(rec)(newTestExternal(&fake.MockEC2Client{})).(*adoptingExternal)
+	got, ok := adoptingWrapper(rec)(newTestExternal(&fake.MockClient{})).(*adoptingExternal)
 	if !ok {
 		t.Fatalf("adoptingWrapper() returned %T, want *adoptingExternal", got)
 	}

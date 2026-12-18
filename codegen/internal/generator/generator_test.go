@@ -74,8 +74,14 @@ func TestRunServiceCatalog(t *testing.T) {
 			`ae.ErrorCode() == "ResourceNotFoundException"`,
 		},
 		"internal/controller/servicecatalog/zz_setup.go": {"provisionedproduct.SetupGated"},
-		"internal/controller/zz_services.go":             {"servicecatalog.SetupGated"},
-		"apis/zz_services.go":                            {"servicecatalogv1alpha1.SchemeBuilder.AddToScheme"},
+		"internal/clients/servicecatalog/fake/zz_fake.go": {
+			"type MockClient struct",
+			"func(context.Context, *svcsdk.DescribeProvisionedProductInput) (*svcsdk.DescribeProvisionedProductOutput, error)",
+			"func (m *MockClient) TerminateProvisionedProduct(ctx context.Context",
+			`m.record("ProvisionProduct", in)`,
+		},
+		"internal/controller/zz_services.go": {"servicecatalog.SetupGated"},
+		"apis/zz_services.go":                {"servicecatalogv1alpha1.SchemeBuilder.AddToScheme"},
 	}
 	// The fixture is the generator config of provider-aws, which has both
 	// mistakes Warnings finds.
@@ -122,5 +128,40 @@ func TestUpdateIsCreateOperation(t *testing.T) {
 		if n := strings.Count(string(b), decl); n != 1 {
 			t.Errorf("%s: %q occurs %d times, want 1", file, decl, n)
 		}
+	}
+}
+
+// TestNoFake checks that fake: false in codegen.yaml skips the fake client.
+func TestNoFake(t *testing.T) {
+	out := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(out, "apis", "servicecatalog"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(out, "apis", "servicecatalog", "codegen.yaml"), []byte("fake: false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cacheDir, err := os.UserCacheDir()
+	if err != nil {
+		cacheDir = t.TempDir()
+	}
+	o := Options{
+		Service:           "servicecatalog",
+		OutputDir:         out,
+		GeneratorConfig:   filepath.Join("..", "..", "testdata", "servicecatalog", "generator-config.yaml"),
+		APIVersion:        "v1alpha1",
+		ServiceSDKVersion: "v1.47.1",
+		ModelName:         "service-catalog",
+		CacheDir:          filepath.Join(cacheDir, "provider-aws-v2-codegen"),
+		TemplateDir:       filepath.Join("..", "..", "templates"),
+		Warn:              func(string) {},
+	}
+	if err := Run(context.Background(), o); err != nil {
+		if strings.Contains(err.Error(), "fetch") {
+			t.Skipf("AWS API model not available: %v", err)
+		}
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "internal", "clients", "servicecatalog", "fake", "zz_fake.go")); !os.IsNotExist(err) {
+		t.Errorf("zz_fake.go generated with fake: false (stat error: %v)", err)
 	}
 }

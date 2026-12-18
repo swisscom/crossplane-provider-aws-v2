@@ -28,6 +28,7 @@ flowchart LR
     g --> c["apis/&lt;svc&gt;/v1alpha1/custom_types.go<br/>(only if missing)"]
     g --> k["internal/controller/&lt;svc&gt;/&lt;kind&gt;/<br/>zz_controller.go, zz_conversions.go"]
     g --> s["internal/controller/&lt;svc&gt;/zz_setup.go"]
+    g --> f["internal/clients/&lt;svc&gt;/fake/zz_fake.go<br/>(unless fake: false)"]
     g --> r["apis/zz_services.go<br/>internal/controller/zz_services.go"]
 ```
 
@@ -39,6 +40,7 @@ flowchart LR
 | `controller/controller.go.tpl` | `Setup`/`SetupGated`, `Client` interface, connector, `external` with hooks |
 | `controller/conversions.go.tpl` | `Generate<Op>Input`, `Generate<Kind>`, `DiffUpdatableParameters`, `IsNotFound` |
 | `controller/setup.go.tpl` | `SetupGated` of the service |
+| `fake/fake.go.tpl` | `MockClient` for tests: implements the `Client` interfaces of all kinds of the service |
 
 `apis/<svc>/codegen.yaml` holds what ACK's config can't express:
 
@@ -47,7 +49,15 @@ clientOperations:          # extra SDK operations in the Client interface
   DBCluster:
     - RestoreDBClusterFromSnapshot
     - ListTagsForResource
+fake: false                # don't generate internal/clients/<svc>/fake/zz_fake.go
 ```
+
+The generated fake has a `Mock<Op>` function field per operation of the
+`Client` interfaces (unset: empty output) and records every input in
+`Calls[<operation>]`. rds and docdb set `fake: false`: their fakes were
+ported from provider-aws in another style, which the imported tests use.
+Mocks of other services' clients (servicecatalog `MockCloudFormationClient`)
+are hand-written next to the generated file.
 
 ## The generated controller
 
@@ -251,8 +261,9 @@ cd codegen && go run ./cmd/generate --registries-only --output ..   # after remo
   field), so the custom field is dead. Happens when a newer model adds a
   field that provider-aws had added by hand (docdb
   `DBInstance.CACertificateIdentifier`); remove the custom one.
-- Adding a `clientOperations` entry changes the `Client` interface: update
-  the fakes in `internal/clients/<svc>/fake`.
+- Adding a `clientOperations` entry changes the `Client` interface; the
+  generated fake follows, but the hand-written fakes of rds and docdb
+  (`fake: false`) need the new operation by hand.
 - `ignore.resource_names` takes AWS model names (`Vpc`, `DhcpOptions`), not
   the kind names the generator derives (`VPC`, `DHCPOptions`). `--list-kinds`
   prints both for the kinds the config does not ignore.

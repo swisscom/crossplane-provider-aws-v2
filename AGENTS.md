@@ -34,6 +34,7 @@ is generated from scratch; the `Origin` section of its README says the same.
 | `internal/controller/<svc>/<kind>/README.md` | Kind documentation: origin, behavior, limitations, history |
 | `internal/clients/aws` | ProviderConfig → `aws.Config`, usage tracker, error helpers, connection secret keys |
 | `internal/clients/<svc>`, `internal/utils/*` | Hand-written helpers (mostly imported) |
+| `internal/clients/<svc>/fake/zz_fake.go` | Generated fake SDK client for tests (`fake: false` in `codegen.yaml` for rds, docdb) |
 | `codegen/` | Separate Go module: generator (`cmd/generate`), importer (`cmd/import`), templates |
 | `package/crds` | Generated CRDs |
 | `build/` | Crossplane build submodule (`make submodules`) — don't edit |

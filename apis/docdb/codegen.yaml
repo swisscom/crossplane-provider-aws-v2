@@ -19,3 +19,6 @@ clientOperations:
   - AddTagsToResource
   - ListTagsForResource
   - RemoveTagsFromResource
+# The fake client is hand-written (internal/clients/docdb/fake), in the style
+# of provider-aws, which the imported tests use.
+fake: false

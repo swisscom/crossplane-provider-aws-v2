@@ -46,7 +46,8 @@ go build ./...
 ```
 
 Generated: `apis/<svc>/v1alpha1/zz_*.go`, `internal/controller/<svc>/<kind>/zz_*.go`,
-`package/crds/<svc>.aws2.crossplane.io_*.yaml`, and the service registries
+`package/crds/<svc>.aws2.crossplane.io_*.yaml`, the fake SDK client for tests
+`internal/clients/<svc>/fake/zz_fake.go`, and the service registries
 `apis/zz_services.go`, `internal/controller/zz_services.go`.
 
 `make services` may also upgrade the core `aws-sdk-go-v2` modules in

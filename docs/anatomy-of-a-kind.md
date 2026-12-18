@@ -175,7 +175,7 @@ protocols (`6` → `tcp`, case), ports `-1`, building `IpPermission`), `tags.go`
 ## Tests
 
 `setup_test.go` drives the real generated client with a fake SDK
-(`internal/clients/ec2/fake`, which records calls in `Calls`), so each test
+(the generated `internal/clients/ec2/fake`, which records calls in `Calls`), so each test
 covers generated and hand-written code together. Look there first when you
 change behavior: one table case per rule in this page. See
 [testing.md](components/testing.md).

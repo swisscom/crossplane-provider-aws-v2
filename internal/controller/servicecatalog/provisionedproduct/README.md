@@ -49,6 +49,12 @@ Generated from scratch on 2026-12-17 (`apis/servicecatalog/generator-config.yaml
   ignored, no tags are sent, which leaves the tags in AWS unchanged. On
   success the parameters are recorded in
   `status.atProvider.lastProvisioningParameters`.
+  - AWS resets parameters that an update omits to their defaults, so
+    parameters of the CloudFormation stack that the spec doesn't set are
+    sent with `UsePreviousValue`: unset parameters aren't managed, and
+    removing one from the spec keeps its value (set the default explicitly
+    to reset it). On a version change, only parameters the new version has
+    are kept (`DescribeProvisioningParameters`).
 - **Delete**: `TerminateProvisionedProduct`; skipped while the status is
   `UNDER_CHANGE`.
 - **Status**: the provisioned product detail (`id`, `arn`, `status`,
@@ -64,7 +70,7 @@ Generated from scratch on 2026-12-17 (`apis/servicecatalog/generator-config.yaml
 | `preObserve` | name from the external name; keeps `lastProvisioningParameters`, which Observe would replace |
 | `isUpToDate` | names, parameters, tags and the status-dependent comparison above |
 | `postObserve` | outputs, current IDs, `lastProvisioningParameters`, conditions |
-| `preCreate`, `preUpdate`, `preDelete` | name and idempotency tokens; mutually exclusive fields on create; `tagsIgnore` on update; no terminate while changing |
+| `preCreate`, `preUpdate`, `preDelete` | name and idempotency tokens; mutually exclusive fields on create; `tagsIgnore` and `UsePreviousValue` on update; no terminate while changing |
 | `postUpdate` | records the parameters of the request |
 
 ## Limitations

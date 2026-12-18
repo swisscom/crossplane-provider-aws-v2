@@ -30,13 +30,14 @@ import (
 // empty outputs. Each call's input is appended to Calls under the operation
 // name.
 type MockClient struct {
-	MockDescribeProduct              func(context.Context, *svcsdk.DescribeProductInput) (*svcsdk.DescribeProductOutput, error)
-	MockDescribeProvisionedProduct   func(context.Context, *svcsdk.DescribeProvisionedProductInput) (*svcsdk.DescribeProvisionedProductOutput, error)
-	MockDescribeRecord               func(context.Context, *svcsdk.DescribeRecordInput) (*svcsdk.DescribeRecordOutput, error)
-	MockGetProvisionedProductOutputs func(context.Context, *svcsdk.GetProvisionedProductOutputsInput) (*svcsdk.GetProvisionedProductOutputsOutput, error)
-	MockProvisionProduct             func(context.Context, *svcsdk.ProvisionProductInput) (*svcsdk.ProvisionProductOutput, error)
-	MockTerminateProvisionedProduct  func(context.Context, *svcsdk.TerminateProvisionedProductInput) (*svcsdk.TerminateProvisionedProductOutput, error)
-	MockUpdateProvisionedProduct     func(context.Context, *svcsdk.UpdateProvisionedProductInput) (*svcsdk.UpdateProvisionedProductOutput, error)
+	MockDescribeProduct                func(context.Context, *svcsdk.DescribeProductInput) (*svcsdk.DescribeProductOutput, error)
+	MockDescribeProvisionedProduct     func(context.Context, *svcsdk.DescribeProvisionedProductInput) (*svcsdk.DescribeProvisionedProductOutput, error)
+	MockDescribeProvisioningParameters func(context.Context, *svcsdk.DescribeProvisioningParametersInput) (*svcsdk.DescribeProvisioningParametersOutput, error)
+	MockDescribeRecord                 func(context.Context, *svcsdk.DescribeRecordInput) (*svcsdk.DescribeRecordOutput, error)
+	MockGetProvisionedProductOutputs   func(context.Context, *svcsdk.GetProvisionedProductOutputsInput) (*svcsdk.GetProvisionedProductOutputsOutput, error)
+	MockProvisionProduct               func(context.Context, *svcsdk.ProvisionProductInput) (*svcsdk.ProvisionProductOutput, error)
+	MockTerminateProvisionedProduct    func(context.Context, *svcsdk.TerminateProvisionedProductInput) (*svcsdk.TerminateProvisionedProductOutput, error)
+	MockUpdateProvisionedProduct       func(context.Context, *svcsdk.UpdateProvisionedProductInput) (*svcsdk.UpdateProvisionedProductOutput, error)
 
 	Calls map[string][]any
 }
@@ -64,6 +65,15 @@ func (m *MockClient) DescribeProvisionedProduct(ctx context.Context, in *svcsdk.
 		return &svcsdk.DescribeProvisionedProductOutput{}, nil
 	}
 	return m.MockDescribeProvisionedProduct(ctx, in)
+}
+
+// DescribeProvisioningParameters calls MockDescribeProvisioningParameters.
+func (m *MockClient) DescribeProvisioningParameters(ctx context.Context, in *svcsdk.DescribeProvisioningParametersInput, _ ...func(*svcsdk.Options)) (*svcsdk.DescribeProvisioningParametersOutput, error) {
+	m.record("DescribeProvisioningParameters", in)
+	if m.MockDescribeProvisioningParameters == nil {
+		return &svcsdk.DescribeProvisioningParametersOutput{}, nil
+	}
+	return m.MockDescribeProvisioningParameters(ctx, in)
 }
 
 // DescribeRecord calls MockDescribeRecord.

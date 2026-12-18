@@ -2,5 +2,6 @@
 clientOperations:
   ProvisionedProduct:
   - DescribeProduct
+  - DescribeProvisioningParameters
   - DescribeRecord
   - GetProvisionedProductOutputs

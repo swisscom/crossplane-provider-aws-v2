@@ -133,6 +133,7 @@ type Client interface {
 	UpdateProvisionedProduct(context.Context, *svcsdk.UpdateProvisionedProductInput, ...func(*svcsdk.Options)) (*svcsdk.UpdateProvisionedProductOutput, error)
 	TerminateProvisionedProduct(context.Context, *svcsdk.TerminateProvisionedProductInput, ...func(*svcsdk.Options)) (*svcsdk.TerminateProvisionedProductOutput, error)
 	DescribeProduct(context.Context, *svcsdk.DescribeProductInput, ...func(*svcsdk.Options)) (*svcsdk.DescribeProductOutput, error)
+	DescribeProvisioningParameters(context.Context, *svcsdk.DescribeProvisioningParametersInput, ...func(*svcsdk.Options)) (*svcsdk.DescribeProvisioningParametersOutput, error)
 	DescribeRecord(context.Context, *svcsdk.DescribeRecordInput, ...func(*svcsdk.Options)) (*svcsdk.DescribeRecordOutput, error)
 	GetProvisionedProductOutputs(context.Context, *svcsdk.GetProvisionedProductOutputsInput, ...func(*svcsdk.Options)) (*svcsdk.GetProvisionedProductOutputsOutput, error)
 }

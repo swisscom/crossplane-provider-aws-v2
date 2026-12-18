@@ -567,6 +567,74 @@ func TestUpdate(t *testing.T) {
 	}
 }
 
+func TestUpdateKeepsOmittedParameters(t *testing.T) {
+	cases := map[string]struct {
+		f         func(*svcapitypes.ProvisionedProduct)
+		newParams []string
+		want      []svcsdktypes.UpdateProvisioningParameter
+		describe  bool
+	}{
+		"SameVersion": {
+			f: func(cr *svcapitypes.ProvisionedProduct) {
+				cr.Spec.ForProvider.ProvisioningParameters = params("Size", "large")
+			},
+			want: []svcsdktypes.UpdateProvisioningParameter{
+				{Key: aws.String("Size"), Value: aws.String("large")},
+				{Key: aws.String("Other"), UsePreviousValue: true},
+				{Key: aws.String("Removed"), UsePreviousValue: true},
+			},
+		},
+		"NewVersionWithoutParameter": {
+			f: func(cr *svcapitypes.ProvisionedProduct) {
+				cr.Spec.ForProvider.ProvisioningArtifactID = aws.String("pa-new")
+			},
+			newParams: []string{"Size", "Other"},
+			want: []svcsdktypes.UpdateProvisioningParameter{
+				{Key: aws.String("Size"), Value: aws.String("small")},
+				{Key: aws.String("Other"), UsePreviousValue: true},
+			},
+			describe: true,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			cr := provisionedProduct(withLastParams("Size", "small"), tc.f)
+			m := mock(detail(), nil, "Size", "small", "Other", "x", "Removed", "y")
+			m.sc.MockDescribeProvisioningParameters = func(_ context.Context, in *svcsdk.DescribeProvisioningParametersInput) (*svcsdk.DescribeProvisioningParametersOutput, error) {
+				if got := aws.ToString(in.ProvisioningArtifactId); got != "pa-new" {
+					t.Errorf("DescribeProvisioningParameters ProvisioningArtifactId = %q, want pa-new", got)
+				}
+				out := &svcsdk.DescribeProvisioningParametersOutput{}
+				for _, k := range tc.newParams {
+					out.ProvisioningArtifactParameters = append(out.ProvisioningArtifactParameters, svcsdktypes.ProvisioningArtifactParameter{ParameterKey: aws.String(k)})
+				}
+				return out, nil
+			}
+			e := m.external()
+			obs, err := e.Observe(context.Background(), cr)
+			if err != nil {
+				t.Fatalf("Observe(...): %v", err)
+			}
+			if obs.ResourceUpToDate {
+				t.Fatal("Observe(...): up to date, want a diff")
+			}
+			if _, err := e.Update(context.Background(), cr); err != nil {
+				t.Fatalf("Update(...): %v", err)
+			}
+			in := m.sc.Calls["UpdateProvisionedProduct"][0].(*svcsdk.UpdateProvisionedProductInput) //nolint:forcetypeassert // recorded by the mock
+			if diff := cmp.Diff(tc.want, in.ProvisioningParameters, cmpopts.IgnoreUnexported(svcsdktypes.UpdateProvisioningParameter{})); diff != "" {
+				t.Errorf("ProvisioningParameters: -want, +got:\n%s", diff)
+			}
+			if got := len(m.sc.Calls["DescribeProvisioningParameters"]) > 0; got != tc.describe {
+				t.Errorf("DescribeProvisioningParameters called: %t, want %t", got, tc.describe)
+			}
+			if n := len(m.cf.Calls[opDescribeStacks]); n != 1 {
+				t.Errorf("DescribeStacks called %d times, want 1 (cached)", n)
+			}
+		})
+	}
+}
+
 func TestUpdateTagsIgnore(t *testing.T) {
 	cases := map[string]struct {
 		cr   *svcapitypes.ProvisionedProduct

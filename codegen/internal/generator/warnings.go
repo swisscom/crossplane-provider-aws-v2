@@ -26,7 +26,8 @@ import (
 )
 
 // Warnings returns mistakes in the generator config of the CRDs that
-// compile but generate code that silently does nothing.
+// compile but generate code that silently does nothing. They are found in
+// the ACK model, without rendering templates.
 func Warnings(crds []*ackmodel.CRD) ([]string, error) {
 	var ws []string
 	for _, r := range crds {
@@ -37,6 +38,7 @@ func Warnings(crds []*ackmodel.CRD) ([]string, error) {
 		if w != "" {
 			ws = append(ws, w)
 		}
+		ws = append(ws, unfilledFromFields(r)...)
 	}
 	return ws, nil
 }
@@ -69,4 +71,26 @@ func readSetsNothing(r *ackmodel.CRD) (string, error) {
 			strings.Join(members, ", "))
 	}
 	return w, nil
+}
+
+// unfilledFromFields warns about fields.<F> with from: whose value no
+// operation output sets: ACK fills a field from the output member of the
+// same name (after renames), so <F> must be the AWS member name, e.g. Id,
+// not ID.
+func unfilledFromFields(r *ackmodel.CRD) []string {
+	var ws []string
+	for name, fc := range r.Config().GetFieldConfigs(r.Names.Original) {
+		if fc == nil || fc.From == nil || fc.From.Path == "" {
+			continue
+		}
+		path := fc.From.Path
+		member := path[strings.LastIndex(path, ".")+1:]
+		if r.Config().GetResourceFieldName(r.Names.Original, fc.From.Operation, member) == name {
+			continue
+		}
+		ws = append(ws, fmt.Sprintf("%s: fields.%s is never set from %s.%s; use the AWS member name %s as the key, or rename it with renames.operations.%s",
+			r.Kind, name, fc.From.Operation, path, member, fc.From.Operation))
+	}
+	sort.Strings(ws)
+	return ws
 }

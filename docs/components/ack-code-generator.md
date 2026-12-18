@@ -213,7 +213,8 @@ config afterwards.
   input's shape in `preCreate`.
 - **`fields.<F>` keys are AWS member names** (`Arn`, `LogGroupArn`), not
   Go names (`ARN`): with `from`, a key that differs only in case creates the
-  field, but the generated code never fills it.
+  field, but the generated code never fills it. `make services` warns
+  ([warnings](code-generator.md#warnings)).
 - **Several read operations**: ACK may pick a newer one that returns less
   (cloudwatchlogs `ListLogGroups` has no retention). Pin the one you want
   with `operations:` (`operation_type: ReadMany`) and ignore the other in

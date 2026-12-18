@@ -87,6 +87,6 @@ you, should change AWS.
 checks snippets of the output, e.g. which fields `DiffUpdatableParameters`
 compares. They download the API model on first run and skip if it is not
 available. The fixture is provider-aws's config of `ProvisionedProduct`,
-which has a mistake the generator [warns](code-generator.md#warnings)
+which has the mistakes the generator [warns](code-generator.md#warnings)
 about; `TestNoWarnings` generates every service of the repository and fails
 on any warning.

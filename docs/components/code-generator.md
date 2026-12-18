@@ -228,6 +228,7 @@ generate code that silently does nothing (`Warnings` in
 | Warning | Cause | Fix |
 |---------|-------|-----|
 | `Generate<Kind> sets no field from <Op>` | ACK finds no resource shape in the read output, e.g. a ReadOne output with several members; observe fills neither status nor the fields `DiffUpdatableParameters` compares | ignore the other output members in `ignore.field_paths` |
+| `fields.<F> is never set from <Op>.<path>` | ACK fills a field from the output member of the same name, so a key that differs from the AWS member name (`ID` for `Id`) creates the field but never sets it | use the member name as key, or `renames.operations.<Op>.output_fields` |
 
 They don't fail the run. `TestNoWarnings` generates every service of the
 repository and fails on any warning, so `make test` catches them.

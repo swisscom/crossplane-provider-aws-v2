@@ -77,10 +77,11 @@ func TestRunServiceCatalog(t *testing.T) {
 		"internal/controller/zz_services.go":             {"servicecatalog.SetupGated"},
 		"apis/zz_services.go":                            {"servicecatalogv1alpha1.SchemeBuilder.AddToScheme"},
 	}
-	// The fixture is the generator config of provider-aws, which has a
-	// mistake Warnings finds.
+	// The fixture is the generator config of provider-aws, which has both
+	// mistakes Warnings finds.
 	for _, w := range []string{
 		"ProvisionedProduct: GenerateProvisionedProduct sets no field from DescribeProvisionedProduct; its output has several members (CloudWatchDashboards, ProvisionedProductDetail)",
+		"ProvisionedProduct: fields.LastProductID is never set from DescribeProvisionedProduct.ProvisionedProductDetail.ProductId; use the AWS member name ProductId",
 	} {
 		if !slices.ContainsFunc(warnings, func(got string) bool { return strings.HasPrefix(got, w) }) {
 			t.Errorf("warnings %q don't contain %q", warnings, w)

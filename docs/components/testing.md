@@ -12,12 +12,15 @@
 
 ## Unit tests of a controller
 
-- **SDK fakes** implement the generated `Client` interface with
-  `Mock<Op>` function fields; unset mocks return empty outputs
-  (`internal/clients/<svc>/fake`). The docdb fake records calls in
-  `Called`, the ec2 fake records every input in `Calls[<operation>]`, so
-  tests can assert how often an operation was called, with what input, or
-  that it was *not* called. Add a field when `clientOperations` grows.
+- **SDK fakes**: `make services` generates `fake.MockClient` in
+  `internal/clients/<svc>/fake/zz_fake.go`. It implements the `Client`
+  interfaces of all kinds of the service with `Mock<Op>` function fields
+  (unset: empty output) and records every input in `Calls[<operation>]`,
+  so tests can assert how often an operation was called, with what input,
+  or that it was *not* called
+  ([code generator](code-generator.md#inputs-and-outputs)). The rds and
+  docdb fakes are hand-written, ported from provider-aws (`fake: false` in
+  `codegen.yaml`); the docdb one records calls in `Called`.
 - **Events**: give the code under test a small recorder that appends
   `event.Event`s to a slice and compare it with `cmp.Diff`
   (`TestAdoptExistingByName` in ec2 SecurityGroup).

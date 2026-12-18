@@ -146,8 +146,9 @@ Tests:
   `internal/controller/rds/dbinstance/setup_test.go`).
 - gomock kube mocks are not ported: use
   `sigs.k8s.io/controller-runtime/pkg/client/fake` or `crossplane-runtime/v2/pkg/test.MockClient`.
-- Fakes of SDK clients: implement the generated `Client` interface with
-  `Mock<Op>` function fields (see `internal/clients/rds/fake`).
+- Fakes of SDK clients: use the generated `fake.MockClient`
+  (`internal/clients/<svc>/fake/zz_fake.go`); rds and docdb keep
+  hand-written fakes (`fake: false` in `codegen.yaml`).
 
 ## 4. Verify
 

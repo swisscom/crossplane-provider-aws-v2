@@ -145,7 +145,7 @@ func kube(objs ...client.Object) client.Client {
 	return kubefake.NewClientBuilder().WithObjects(objs...).Build()
 }
 
-func newTestExternal(k client.Client, m *fake.MockOpenSearchClient) *domainExternal {
+func newTestExternal(k client.Client, m *fake.MockClient) *domainExternal {
 	return wrap(newExternal(k, m, nil)).(*domainExternal) //nolint:forcetypeassert // wrap always returns a *domainExternal
 }
 
@@ -275,7 +275,7 @@ func TestObserve(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			m := &fake.MockOpenSearchClient{
+			m := &fake.MockClient{
 				MockDescribeDomain: func(context.Context, *svcsdk.DescribeDomainInput) (*svcsdk.DescribeDomainOutput, error) {
 					if tc.err != nil {
 						return nil, tc.err
@@ -488,7 +488,7 @@ func TestIsUpToDate(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			m := &fake.MockOpenSearchClient{MockListTags: listTags(tags(domain(), tc.tags...))}
+			m := &fake.MockClient{MockListTags: listTags(tags(domain(), tc.tags...))}
 			e := newTestExternal(kube(tc.kube...), m)
 			upToDate, _, err := e.hooks.isUpToDate(context.Background(), tc.cr, &svcsdk.DescribeDomainOutput{DomainStatus: tc.ds})
 			if (err != nil) != tc.err {
@@ -515,7 +515,7 @@ func TestCreate(t *testing.T) {
 		cr.Spec.ForProvider.AccessPolicies = aws.String(testPolicyMultiLine)
 	})
 	want := cr.DeepCopy()
-	m := &fake.MockOpenSearchClient{
+	m := &fake.MockClient{
 		MockCreateDomain: func(context.Context, *svcsdk.CreateDomainInput) (*svcsdk.CreateDomainOutput, error) {
 			return &svcsdk.CreateDomainOutput{DomainStatus: status(func(ds *svcsdktypes.DomainStatus) {
 				ds.Created, ds.Endpoint, ds.AccessPolicies = aws.Bool(false), nil, nil
@@ -657,7 +657,7 @@ func TestUpdate(t *testing.T) {
 			if current == nil {
 				current = tags(domain())
 			}
-			m := &fake.MockOpenSearchClient{MockDescribeDomain: describe(tc.ds), MockListTags: listTags(current)}
+			m := &fake.MockClient{MockDescribeDomain: describe(tc.ds), MockListTags: listTags(current)}
 			e := newTestExternal(kube(tc.kube...), m)
 			ctx := context.Background()
 			obs, err := e.Observe(ctx, tc.cr)
@@ -723,7 +723,7 @@ func TestDelete(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			cr := domain(func(cr *svcapitypes.Domain) { cr.Status.AtProvider.Deleted = aws.Bool(tc.deleted) })
-			m := &fake.MockOpenSearchClient{}
+			m := &fake.MockClient{}
 			if _, err := newTestExternal(kube(), m).Delete(context.Background(), cr); err != nil {
 				t.Fatalf("Delete(...): %v", err)
 			}

@@ -25,8 +25,8 @@ Generated from scratch on 2026-12-17 (`apis/servicecatalog/generator-config.yaml
   - product and provisioning artifact: compared by ID. Names in the spec
     (`productName`, `provisioningArtifactName`) are resolved to IDs with
     `DescribeProduct` (cached for 15 minutes, see below), so a product that
-    is replaced by one with the same name is followed. A name that doesn't exist is an
-    error. (`DescribeProvisioningArtifact` would be enough for the artifact,
+    is replaced by one with the same name is followed. A name that doesn't
+    exist is an error. (`DescribeProvisioningArtifact` would be enough for the artifact,
     but returns nothing for products of imported portfolios.)
   - `provisioningParameters`: compared with
     `status.atProvider.lastProvisioningParameters` (the parameters of the
@@ -88,18 +88,37 @@ language:
 | `GetProvisionedProductOutputs` | per last successful provisioning record, 1 hour |
 | `DescribeProvisionedProduct`, `DescribeStacks` | not cached: they detect drift |
 
+The TTLs mean different things. A product can change under the same name
+(a new version, a replaced product), so its TTL limits how stale it gets.
+Records and outputs are keyed by record IDs, which `DescribeProvisionedProduct`
+returns on every poll; a new create or update has a new record ID and so a
+new key. Their TTL only removes entries that are no longer used.
+
 So an available provisioned product costs about one Service Catalog call
 per poll. The caches are lost when the provider restarts.
 
 ## Limitations
 
 - A product replaced by one with the same name is noticed up to 15 minutes
-  later (product cache).
-
+  later (product cache). A version or product published within the last
+  15 minutes can fail with "not found" until the cached product expires.
 - A provisioning artifact name must be listed by `DescribeProduct`.
-- Changing tags requires a `RESOURCE_UPDATE` constraint with
-  `TagUpdatesOnProvisionedProduct: ALLOWED`; otherwise AWS rejects the
-  update. Tags in `tagsIgnore` are still sent on create.
+- Tags:
+  - Changing tags requires a `RESOURCE_UPDATE` constraint with
+    `TagUpdatesOnProvisionedProduct: ALLOWED`; otherwise AWS rejects the
+    update with `Tag updates not permitted`. The resource is then
+    `Synced=False` and retries until the spec changes or the tag is in
+    `tagsIgnore`.
+  - Tags are sent with every update, also when only parameters or the
+    version change. Without the constraint, an update with `tags: []` is
+    accepted, but removes the user tags from the CloudFormation stack and
+    its resources while Service Catalog still lists them. Don't set
+    `tags: []`; omit `tags` to leave them unchanged. Whether a shorter list
+    behaves the same (e.g. with `tagsIgnore` matching only some tags) isn't
+    known yet.
+  - Drift is compared with Service Catalog's tags of the last record, which
+    can differ from the stack's tags (see above).
+  - Tags in `tagsIgnore` are still sent on create.
 - `pathID`/`pathName`, `notificationARNs` and `provisioningPreferences`
   aren't compared: AWS doesn't return them.
 - Parameters of other provisioned product types (stack sets, Terraform) are

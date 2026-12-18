@@ -222,5 +222,12 @@ config afterwards.
   `DescribeProvisionedProductOutput` has `ProvisionedProductDetail` and
   `CloudWatchDashboards`): no resource shape is found, so observe fills
   nothing. Ignore the other members in `ignore.field_paths`.
+- **Outputs of create, update and delete become status fields**:
+  servicecatalog `ProvisionProductOutput.RecordDetail` added the record's
+  fields (`recordID`, `recordErrors`, …) to `status.atProvider`. Ignore
+  output members you don't want in the status.
+- **Go keywords as member names** get a trailing `_` in JSON (`Type` →
+  `type_`). Rename them with `renames.operations.<Op>.output_fields`
+  (servicecatalog `Type` → `ProvisionedProductType`).
 - ACK snippets are SDK-v2 code, but types in the API stay ACK-style
   (`*int64`, `[]*string`); see [aws-sdk.md](aws-sdk.md#types-api-vs-sdk).

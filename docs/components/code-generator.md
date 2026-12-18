@@ -101,6 +101,14 @@ skip the delete call (e.g. already deleting). Like Observe, Create copies
 only `status.atProvider` from the response, never the spec: the spec stays
 what the user wrote.
 
+**Status set in Create is not saved.** After a successful `Create`, the
+managed reconciler saves the critical annotations with a full object update,
+which replaces the in-memory object, status included, with the server's
+copy. Anything set in `Create`/`postCreate` is lost; set it in `postObserve`
+of the next reconcile instead (servicecatalog `ProvisionedProduct` records
+`lastProvisioningParameters` there). Status set in `Update`/`postUpdate` is
+saved.
+
 ### Hook defaults
 
 | Hook | Default |

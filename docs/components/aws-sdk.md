@@ -22,7 +22,11 @@ repository (`codegen/sdk-codegen/aws-models/<model>.json`).
 
 1. `generator.ResolveServiceModule` adds the service module to the root
    `go.mod` if needed (`go get …@latest`) and reads its version and
-   directory (`go list -m -json`).
+   directory (`go list -m -json`). The latest service module may require a
+   newer core module, so adding a service can upgrade
+   `github.com/aws/aws-sdk-go-v2` and `smithy-go` for all services (adding
+   servicecatalog moved the core from v1.47.5 to v1.51.0). Build and test
+   everything, not only the new service.
 2. The model file name is derived from the module's `ServiceID`
    (`api_client.go`), e.g. `"Service Catalog"` → `service-catalog`.
 3. ACK's `EnsureModel` fetches the model from the git tag

@@ -1,0 +1,531 @@
+/*
+Copyright 2026 The Crossplane Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package provisionedproduct
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	cfsdk "github.com/aws/aws-sdk-go-v2/service/cloudformation"
+	svcsdk "github.com/aws/aws-sdk-go-v2/service/servicecatalog"
+	svcsdktypes "github.com/aws/aws-sdk-go-v2/service/servicecatalog/types"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/controller"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
+	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
+	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
+	"github.com/google/uuid"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	svcapitypes "github.com/swisscom/crossplane-provider-aws-v2/apis/servicecatalog/v1alpha1"
+	awsclient "github.com/swisscom/crossplane-provider-aws-v2/internal/clients/aws"
+	"github.com/swisscom/crossplane-provider-aws-v2/internal/utils/compare"
+	"github.com/swisscom/crossplane-provider-aws-v2/internal/utils/tags"
+)
+
+const (
+	// outputStackARN is the output with the stack ARN that Service Catalog
+	// adds to provisioned products of CloudFormation products.
+	outputStackARN = "CloudformationStackARN"
+	// noEchoValue is what CloudFormation returns for NoEcho parameters.
+	noEchoValue = "****"
+
+	recordTypeProvision = "PROVISION_PRODUCT"
+	recordTypeTerminate = "TERMINATE_PROVISIONED_PRODUCT"
+
+	msgUnderChange    = "the provisioned product is being updated"
+	msgPlanInProgress = "the provisioned product is awaiting plan approval"
+
+	errDescribeRecord    = "cannot describe the provisioning record"
+	errDescribeProduct   = "cannot describe the product"
+	errGetOutputs        = "cannot get the outputs of the provisioned product"
+	errDescribeStack     = "cannot describe the CloudFormation stack of the provisioned product"
+	errStackNotFound     = "the CloudFormation stack of the provisioned product does not exist"
+	errProductNotFound   = "product %q not found"
+	errArtifactNotFound  = "provisioning artifact %q not found in the product"
+	errProductExclusive  = "productID and productName are mutually exclusive"
+	errArtifactExclusive = "provisioningArtifactID and provisioningArtifactName are mutually exclusive"
+)
+
+// Fields of ProvisionedProductParameters (JSON names) that isUpToDate
+// compares in addition to DiffUpdatableParameters.
+const (
+	fieldProductName  = "productName"
+	fieldArtifactName = "provisioningArtifactName"
+	fieldProductID    = "productID"
+	fieldArtifactID   = "provisioningArtifactID"
+	fieldParameters   = "provisioningParameters"
+	fieldTags         = "tags"
+)
+
+// cloudFormationClient is the part of the CloudFormation API used to read
+// the parameters of the stack behind a provisioned product: Service Catalog
+// has no operation that returns them.
+type cloudFormationClient interface {
+	DescribeStacks(context.Context, *cfsdk.DescribeStacksInput, ...func(*cfsdk.Options)) (*cfsdk.DescribeStacksOutput, error)
+}
+
+func init() {
+	configure = func(mgr ctrl.Manager, _ controller.Options) ([]option, []managed.ReconcilerOption, error) {
+		c := &customConnector{kube: mgr.GetClient(), usage: awsclient.NewUsageTracker(mgr.GetClient())}
+		return nil, []managed.ReconcilerOption{managed.WithTypedExternalConnector[*svcapitypes.ProvisionedProduct](c)}, nil
+	}
+}
+
+// customConnector replaces the generated connector: the controller needs a
+// CloudFormation client besides the Service Catalog one.
+type customConnector struct {
+	kube  client.Client
+	usage awsclient.Tracker
+}
+
+func (c *customConnector) Connect(ctx context.Context, cr *svcapitypes.ProvisionedProduct) (managed.TypedExternalClient[*svcapitypes.ProvisionedProduct], error) {
+	cfg, err := awsclient.GetConfig(ctx, c.kube, c.usage, cr, cr.Spec.ForProvider.Region)
+	if err != nil {
+		return nil, errors.Wrap(err, errCreateConfig)
+	}
+	// Both clients are built from the same config, so that they share
+	// credentials, region and API options.
+	return newHooks(svcsdk.NewFromConfig(cfg), cfsdk.NewFromConfig(cfg)).external(c.kube), nil
+}
+
+// hooks keeps what one reconcile read from AWS: the reconciler calls
+// Observe and then Create, Update or Delete on the same external client.
+type hooks struct {
+	client Client
+	cf     cloudFormationClient
+
+	// lastParameters is status.atProvider.lastProvisioningParameters
+	// before Observe replaces status.atProvider with the observed state.
+	lastParameters []*svcapitypes.ProvisioningParameter
+	outputs        []svcsdktypes.RecordOutput
+	outputsRead    bool
+	records        map[string]*svcsdktypes.RecordDetail
+}
+
+func newHooks(c Client, cf cloudFormationClient) *hooks {
+	return &hooks{client: c, cf: cf, records: map[string]*svcsdktypes.RecordDetail{}}
+}
+
+func (h *hooks) external(kube client.Client) *external {
+	return newExternal(kube, h.client, []option{func(e *external) {
+		e.preObserve = h.preObserve
+		e.isUpToDate = h.isUpToDate
+		e.postObserve = h.postObserve
+		e.preCreate = preCreate
+		e.preUpdate = preUpdate
+		e.postUpdate = postUpdate
+		e.preDelete = preDelete
+	}})
+}
+
+func (h *hooks) preObserve(_ context.Context, cr *svcapitypes.ProvisionedProduct, input *svcsdk.DescribeProvisionedProductInput) error {
+	input.Name = aws.String(meta.GetExternalName(cr))
+	h.lastParameters = copyParameters(cr.Status.AtProvider.LastProvisioningParameters)
+	return nil
+}
+
+// isUpToDate compares the product, the provisioning artifact, the
+// provisioning parameters and the tags. While the provisioned product
+// changes, AWS rejects updates, so it is up to date. After a failed request
+// (ERROR, TAINTED), the spec is compared with that request instead of with
+// what runs, so that the request isn't repeated until the spec changes.
+func (h *hooks) isUpToDate(ctx context.Context, cr *svcapitypes.ProvisionedProduct, resp *svcsdk.DescribeProvisionedProductOutput) (bool, string, error) {
+	// Keep the last parameters if Observe fails after this point.
+	cr.Status.AtProvider.LastProvisioningParameters = h.lastParameters
+
+	d := resp.ProvisionedProductDetail
+	if d.Status == svcsdktypes.ProvisionedProductStatusUnderChange || d.Status == svcsdktypes.ProvisionedProductStatusPlanInProgress {
+		return true, "", nil
+	}
+	diff, err := h.diffProduct(ctx, cr, d)
+	if err != nil {
+		return false, "", err
+	}
+	changed, err := h.parametersChanged(ctx, cr, d)
+	if err != nil {
+		return false, "", err
+	}
+	if changed {
+		diff = append(diff, fieldParameters)
+	}
+	changed, err = h.tagsChanged(ctx, cr, d)
+	if err != nil {
+		return false, "", err
+	}
+	if changed {
+		diff = append(diff, fieldTags)
+	}
+	return len(diff) == 0, compare.Message(diff), nil
+}
+
+// diffProduct compares the product and the provisioning artifact of the
+// spec, by ID, with what runs if the provisioned product is available,
+// otherwise with the last request.
+func (h *hooks) diffProduct(ctx context.Context, cr *svcapitypes.ProvisionedProduct, d *svcsdktypes.ProvisionedProductDetail) ([]string, error) {
+	productID, artifactID := d.ProductId, d.ProvisioningArtifactId
+	if d.Status != svcsdktypes.ProvisionedProductStatusAvailable {
+		r, err := h.record(ctx, cr, d.LastProvisioningRecordId)
+		if err != nil {
+			return nil, err
+		}
+		if r != nil {
+			productID, artifactID = r.ProductId, r.ProvisioningArtifactId
+		}
+	}
+	desiredProductID, desiredArtifactID, err := h.desiredIDs(ctx, cr)
+	if err != nil {
+		return nil, err
+	}
+	p := &cr.Spec.ForProvider
+	var diff []string
+	if desiredProductID != nil && *desiredProductID != aws.ToString(productID) {
+		diff = append(diff, nameOrID(p.ProductName, fieldProductName, fieldProductID))
+	}
+	if desiredArtifactID != nil && *desiredArtifactID != aws.ToString(artifactID) {
+		diff = append(diff, nameOrID(p.ProvisioningArtifactName, fieldArtifactName, fieldArtifactID))
+	}
+	return diff, nil
+}
+
+// tagsChanged reports whether a tag of the spec, except ignored ones, is
+// missing or different in the tags of the last provisioning request, which
+// AWS returns with the record. Tags that are only in AWS aren't compared.
+func (h *hooks) tagsChanged(ctx context.Context, cr *svcapitypes.ProvisionedProduct, d *svcsdktypes.ProvisionedProductDetail) (bool, error) {
+	if cr.Spec.ForProvider.Tags == nil {
+		return false, nil
+	}
+	r, err := h.record(ctx, cr, d.LastProvisioningRecordId)
+	if err != nil || r == nil {
+		return false, err
+	}
+	observed := make(map[string]string, len(r.RecordTags))
+	for _, t := range r.RecordTags {
+		observed[aws.ToString(t.Key)] = aws.ToString(t.Value)
+	}
+	rules := ignoreRules(cr)
+	for _, t := range cr.Spec.ForProvider.Tags {
+		if t == nil || tags.ShouldIgnore(aws.ToString(t.Key), rules) {
+			continue
+		}
+		if v, ok := observed[aws.ToString(t.Key)]; !ok || v != aws.ToString(t.Value) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// desiredIDs returns the IDs of the product and the provisioning artifact
+// of the spec. Names are looked up with DescribeProduct every time, so that
+// a product that is replaced by one of the same name is followed.
+func (h *hooks) desiredIDs(ctx context.Context, cr *svcapitypes.ProvisionedProduct) (*string, *string, error) {
+	p := &cr.Spec.ForProvider
+	if err := validateExclusive(p); err != nil {
+		return nil, nil, err
+	}
+	productID, artifactID := p.ProductID, p.ProvisioningArtifactID
+	if p.ProductName == nil && p.ProvisioningArtifactName == nil {
+		return productID, artifactID, nil
+	}
+	// DescribeProvisioningArtifact would be enough for the artifact, but it
+	// returns nothing for products of imported portfolios.
+	out, err := h.client.DescribeProduct(ctx, &svcsdk.DescribeProductInput{Id: p.ProductID, Name: p.ProductName, AcceptLanguage: p.AcceptLanguage})
+	if err != nil {
+		return nil, nil, awsclient.Wrap(err, errDescribeProduct)
+	}
+	if p.ProductName != nil {
+		if out.ProductViewSummary == nil || out.ProductViewSummary.ProductId == nil {
+			return nil, nil, errors.Errorf(errProductNotFound, *p.ProductName)
+		}
+		productID = out.ProductViewSummary.ProductId
+	}
+	if p.ProvisioningArtifactName != nil {
+		i := slices.IndexFunc(out.ProvisioningArtifacts, func(a svcsdktypes.ProvisioningArtifact) bool {
+			return aws.ToString(a.Name) == *p.ProvisioningArtifactName
+		})
+		if i < 0 {
+			return nil, nil, errors.Errorf(errArtifactNotFound, *p.ProvisioningArtifactName)
+		}
+		artifactID = out.ProvisioningArtifacts[i].Id
+	}
+	return productID, artifactID, nil
+}
+
+func nameOrID(name *string, nameField, idField string) string {
+	if name != nil {
+		return nameField
+	}
+	return idField
+}
+
+// parametersChanged reports whether the provisioning parameters of the spec
+// differ from those of the last request or, if the provisioned product is
+// available, from those of its CloudFormation stack.
+func (h *hooks) parametersChanged(ctx context.Context, cr *svcapitypes.ProvisionedProduct, d *svcsdktypes.ProvisionedProductDetail) (bool, error) {
+	desired := parameterMap(cr.Spec.ForProvider.ProvisioningParameters)
+	if h.lastParameters != nil && !maps.Equal(desired, parameterMap(h.lastParameters)) {
+		return true, nil
+	}
+	if d.Status != svcsdktypes.ProvisionedProductStatusAvailable {
+		return false, nil
+	}
+	observed, err := h.stackParameters(ctx, cr, d)
+	if err != nil || observed == nil {
+		return false, err
+	}
+	for k, v := range desired {
+		o, ok := observed[k]
+		switch {
+		case !ok:
+			return true, nil
+		case o == noEchoValue:
+			// AWS doesn't return the value.
+		case strings.TrimSpace(v) != o:
+			// CloudFormation trims the values.
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// stackParameters returns the parameters of the CloudFormation stack of the
+// provisioned product, or nil if it has no stack, e.g. for stack sets or
+// Terraform.
+func (h *hooks) stackParameters(ctx context.Context, cr *svcapitypes.ProvisionedProduct, d *svcsdktypes.ProvisionedProductDetail) (map[string]string, error) {
+	outputs, err := h.getOutputs(ctx, cr, d)
+	if err != nil {
+		return nil, err
+	}
+	stackARN := ""
+	for _, o := range outputs {
+		if aws.ToString(o.OutputKey) == outputStackARN {
+			stackARN = aws.ToString(o.OutputValue)
+		}
+	}
+	if stackARN == "" {
+		return nil, nil
+	}
+	out, err := h.cf.DescribeStacks(ctx, &cfsdk.DescribeStacksInput{StackName: aws.String(stackARN)})
+	if err != nil {
+		return nil, awsclient.Wrap(err, errDescribeStack)
+	}
+	if len(out.Stacks) == 0 {
+		return nil, errors.New(errStackNotFound)
+	}
+	params := map[string]string{}
+	for _, p := range out.Stacks[0].Parameters {
+		params[aws.ToString(p.ParameterKey)] = aws.ToString(p.ParameterValue)
+	}
+	return params, nil
+}
+
+func (h *hooks) postObserve(ctx context.Context, cr *svcapitypes.ProvisionedProduct, resp *svcsdk.DescribeProvisionedProductOutput, obs managed.ExternalObservation, err error) (managed.ExternalObservation, error) {
+	if err != nil {
+		return obs, err
+	}
+	d := resp.ProvisionedProductDetail
+	at := &cr.Status.AtProvider
+	at.ProductID = d.ProductId
+	at.ProvisioningArtifactID = d.ProvisioningArtifactId
+	at.LastProvisioningParameters = h.lastParameters
+	if at.LastProvisioningParameters == nil {
+		// The reconciler doesn't keep status changes of Create, so the
+		// parameters of the create request are recorded here.
+		at.LastProvisioningParameters = copyParameters(cr.Spec.ForProvider.ProvisioningParameters)
+	}
+	if !meta.WasDeleted(cr) {
+		outputs, err := h.getOutputs(ctx, cr, d)
+		if err != nil {
+			return obs, err
+		}
+		at.Outputs = outputMap(outputs)
+	}
+	c, err := h.condition(ctx, cr, d)
+	if err != nil {
+		return obs, err
+	}
+	cr.SetConditions(c)
+	return obs, nil
+}
+
+func (h *hooks) condition(ctx context.Context, cr *svcapitypes.ProvisionedProduct, d *svcsdktypes.ProvisionedProductDetail) (xpv2.Condition, error) {
+	switch d.Status {
+	case svcsdktypes.ProvisionedProductStatusAvailable:
+		return xpv2.Available(), nil
+	case svcsdktypes.ProvisionedProductStatusUnderChange:
+		r, err := h.record(ctx, cr, d.LastRecordId)
+		if err != nil {
+			return xpv2.Condition{}, err
+		}
+		switch {
+		case r != nil && aws.ToString(r.RecordType) == recordTypeProvision:
+			return xpv2.Creating(), nil
+		case r != nil && aws.ToString(r.RecordType) == recordTypeTerminate:
+			return xpv2.Deleting(), nil
+		default:
+			return xpv2.Unavailable().WithMessage(msgUnderChange), nil
+		}
+	case svcsdktypes.ProvisionedProductStatusPlanInProgress:
+		return xpv2.Unavailable().WithMessage(msgPlanInProgress), nil
+	case svcsdktypes.ProvisionedProductStatusError, svcsdktypes.ProvisionedProductStatusTainted:
+		return xpv2.Unavailable().WithMessage(fmt.Sprintf("the provisioned product has status %s: %s", d.Status, aws.ToString(d.StatusMessage))), nil
+	default:
+		return xpv2.Unavailable().WithMessage(fmt.Sprintf("the provisioned product has status %s: %s", d.Status, aws.ToString(d.StatusMessage))), nil
+	}
+}
+
+// record returns the record with the given ID, or nil without an ID.
+func (h *hooks) record(ctx context.Context, cr *svcapitypes.ProvisionedProduct, id *string) (*svcsdktypes.RecordDetail, error) {
+	if id == nil {
+		return nil, nil
+	}
+	if r, ok := h.records[*id]; ok {
+		return r, nil
+	}
+	out, err := h.client.DescribeRecord(ctx, &svcsdk.DescribeRecordInput{Id: id, AcceptLanguage: cr.Spec.ForProvider.AcceptLanguage})
+	if err != nil {
+		return nil, awsclient.Wrap(err, errDescribeRecord)
+	}
+	h.records[*id] = out.RecordDetail
+	return out.RecordDetail, nil
+}
+
+// getOutputs returns the outputs of the provisioned product. Without a
+// successful provisioning, there are none and AWS returns an error.
+func (h *hooks) getOutputs(ctx context.Context, cr *svcapitypes.ProvisionedProduct, d *svcsdktypes.ProvisionedProductDetail) ([]svcsdktypes.RecordOutput, error) {
+	if h.outputsRead || d.LastSuccessfulProvisioningRecordId == nil {
+		return h.outputs, nil
+	}
+	p := svcsdk.NewGetProvisionedProductOutputsPaginator(h.client, &svcsdk.GetProvisionedProductOutputsInput{
+		ProvisionedProductId: d.Id,
+		AcceptLanguage:       cr.Spec.ForProvider.AcceptLanguage,
+	})
+	var outputs []svcsdktypes.RecordOutput
+	for p.HasMorePages() {
+		page, err := p.NextPage(ctx)
+		if err != nil {
+			return nil, awsclient.Wrap(err, errGetOutputs)
+		}
+		outputs = append(outputs, page.Outputs...)
+	}
+	h.outputs, h.outputsRead = outputs, true
+	return outputs, nil
+}
+
+// validateExclusive rejects a spec with both the ID and the name of the
+// product or of the provisioning artifact, which AWS rejects too.
+func validateExclusive(p *svcapitypes.ProvisionedProductParameters) error {
+	if p.ProductID != nil && p.ProductName != nil {
+		return errors.New(errProductExclusive)
+	}
+	if p.ProvisioningArtifactID != nil && p.ProvisioningArtifactName != nil {
+		return errors.New(errArtifactExclusive)
+	}
+	return nil
+}
+
+func preCreate(_ context.Context, cr *svcapitypes.ProvisionedProduct, input *svcsdk.ProvisionProductInput) error {
+	if err := validateExclusive(&cr.Spec.ForProvider); err != nil {
+		return err
+	}
+	input.ProvisionedProductName = aws.String(meta.GetExternalName(cr))
+	input.ProvisionToken = aws.String(newToken())
+	return nil
+}
+
+func preUpdate(_ context.Context, cr *svcapitypes.ProvisionedProduct, input *svcsdk.UpdateProvisionedProductInput) error {
+	input.ProvisionedProductName = aws.String(meta.GetExternalName(cr))
+	input.UpdateToken = aws.String(newToken())
+	if rules := ignoreRules(cr); len(rules) > 0 {
+		input.Tags = slices.DeleteFunc(input.Tags, func(t svcsdktypes.Tag) bool {
+			return tags.ShouldIgnore(aws.ToString(t.Key), rules)
+		})
+		if len(input.Tags) == 0 {
+			// An empty list would remove all tags, nil keeps them.
+			input.Tags = nil
+		}
+	}
+	return nil
+}
+
+func ignoreRules(cr *svcapitypes.ProvisionedProduct) []string {
+	rules := make([]string, len(cr.Spec.ForProvider.TagsIgnore))
+	for i, r := range cr.Spec.ForProvider.TagsIgnore {
+		rules[i] = r.Key
+	}
+	return rules
+}
+
+func postUpdate(_ context.Context, cr *svcapitypes.ProvisionedProduct, _ *svcsdk.UpdateProvisionedProductOutput, upd managed.ExternalUpdate, err error) (managed.ExternalUpdate, error) {
+	if err == nil {
+		cr.Status.AtProvider.LastProvisioningParameters = copyParameters(cr.Spec.ForProvider.ProvisioningParameters)
+	}
+	return upd, err
+}
+
+func preDelete(_ context.Context, cr *svcapitypes.ProvisionedProduct, input *svcsdk.TerminateProvisionedProductInput) (bool, error) {
+	// AWS rejects the request while the provisioned product changes, e.g.
+	// while it is already being terminated.
+	if aws.ToString(cr.Status.AtProvider.Status) == string(svcsdktypes.ProvisionedProductStatusUnderChange) {
+		return true, nil
+	}
+	input.ProvisionedProductName = aws.String(meta.GetExternalName(cr))
+	input.TerminateToken = aws.String(newToken())
+	return false, nil
+}
+
+// newToken returns an idempotency token for one request.
+func newToken() string {
+	return uuid.NewString()
+}
+
+func copyParameters(in []*svcapitypes.ProvisioningParameter) []*svcapitypes.ProvisioningParameter {
+	if in == nil {
+		return nil
+	}
+	out := make([]*svcapitypes.ProvisioningParameter, len(in))
+	for i, p := range in {
+		out[i] = p.DeepCopy()
+	}
+	return out
+}
+
+func parameterMap(in []*svcapitypes.ProvisioningParameter) map[string]string {
+	m := make(map[string]string, len(in))
+	for _, p := range in {
+		if p != nil && p.Key != nil {
+			m[*p.Key] = aws.ToString(p.Value)
+		}
+	}
+	return m
+}
+
+func outputMap(in []svcsdktypes.RecordOutput) map[string]*svcapitypes.ProvisionedProductOutput {
+	if len(in) == 0 {
+		return nil
+	}
+	m := make(map[string]*svcapitypes.ProvisionedProductOutput, len(in))
+	for _, o := range in {
+		m[aws.ToString(o.OutputKey)] = &svcapitypes.ProvisionedProductOutput{Description: o.Description, OutputValue: o.OutputValue}
+	}
+	return m
+}

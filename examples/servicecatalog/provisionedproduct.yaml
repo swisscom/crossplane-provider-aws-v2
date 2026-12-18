@@ -1,0 +1,33 @@
+# Service Catalog provisioned product of a CloudFormation product.
+apiVersion: servicecatalog.aws2.crossplane.io/v1alpha1
+kind: ProvisionedProduct
+metadata:
+  namespace: default
+  name: example-provisionedproduct
+  annotations:
+    # The provisioned product name in AWS; without it, metadata.name is used.
+    crossplane.io/external-name: example-provisionedproduct
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
+  forProvider:
+    region: eu-central-1
+    # The product and its version: an ID or a name each, not both.
+    productName: example-product
+    provisioningArtifactName: v1.0.0
+    # productID: prod-abcdefghijklm
+    # provisioningArtifactID: pa-abcdefghijklm
+    provisioningParameters:
+      - key: BucketName
+        value: example-bucket
+    tags:
+      - key: team
+        value: example
+      - key: created-by
+        value: example-user
+    # Tags that are neither compared nor sent on update: an exact key or a
+    # prefix with a trailing *.
+    tagsIgnore:
+      - key: created-by
+      - key: "mdp:*"

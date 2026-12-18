@@ -218,5 +218,9 @@ config afterwards.
   (cloudwatchlogs `ListLogGroups` has no retention). Pin the one you want
   with `operations:` (`operation_type: ReadMany`) and ignore the other in
   `ignore.operations`.
+- **ReadOne output with several members** (servicecatalog
+  `DescribeProvisionedProductOutput` has `ProvisionedProductDetail` and
+  `CloudWatchDashboards`): no resource shape is found, so observe fills
+  nothing. Ignore the other members in `ignore.field_paths`.
 - ACK snippets are SDK-v2 code, but types in the API stay ACK-style
   (`*int64`, `[]*string`); see [aws-sdk.md](aws-sdk.md#types-api-vs-sdk).

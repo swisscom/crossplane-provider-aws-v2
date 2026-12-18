@@ -1,0 +1,6 @@
+# provider-aws-v2 codegen settings of this service, see docs/architecture.md.
+clientOperations:
+  ProvisionedProduct:
+  - DescribeProduct
+  - DescribeRecord
+  - GetProvisionedProductOutputs

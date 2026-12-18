@@ -52,8 +52,10 @@ Generated: `apis/<svc>/v1alpha1/zz_*.go`, `internal/controller/<svc>/<kind>/zz_*
 `make services` may also upgrade the core `aws-sdk-go-v2` modules in
 `go.mod` (see `docs/components/aws-sdk.md`); keep that in the same change.
 
-Review the generated code before writing hooks; a config that compiles can
-still generate the wrong thing:
+Fix every warning `make services` prints
+(`docs/components/code-generator.md#warnings`). Then review the generated
+code before writing hooks; a config that compiles can still generate the
+wrong thing:
 
 - `Generate<Kind>` in `zz_conversions.go` must fill `status.atProvider`. If
   it's empty, the read output has no resource shape (several members; ignore

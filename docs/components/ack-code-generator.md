@@ -221,7 +221,8 @@ config afterwards.
 - **ReadOne output with several members** (servicecatalog
   `DescribeProvisionedProductOutput` has `ProvisionedProductDetail` and
   `CloudWatchDashboards`): no resource shape is found, so observe fills
-  nothing. Ignore the other members in `ignore.field_paths`.
+  nothing. Ignore the other members in `ignore.field_paths`. `make
+  services` warns ([warnings](code-generator.md#warnings)).
 - **Outputs of create, update and delete become status fields**:
   servicecatalog `ProvisionProductOutput.RecordDetail` added the record's
   fields (`recordID`, `recordErrors`, …) to `status.atProvider`. Ignore

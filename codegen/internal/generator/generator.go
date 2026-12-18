@@ -64,6 +64,9 @@ type Options struct {
 	ServiceSDKDir string
 	CacheDir      string
 	TemplateDir   string
+	// Warn receives the Warnings of the generator config. By default they
+	// are printed to stderr.
+	Warn func(string)
 }
 
 // defaultConfig makes ACK's code emitters read and write
@@ -113,6 +116,9 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
+	if err := warn(m, o); err != nil {
+		return err
+	}
 	files, err := render(m, o)
 	if err != nil {
 		return err
@@ -126,6 +132,25 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	return WriteRegistries(o.OutputDir)
+}
+
+func warn(m *ackmodel.Model, o Options) error {
+	crds, err := m.GetCRDs()
+	if err != nil {
+		return err
+	}
+	ws, err := Warnings(crds)
+	if err != nil {
+		return err
+	}
+	for _, w := range ws {
+		if o.Warn != nil {
+			o.Warn(w)
+		} else {
+			fmt.Fprintf(os.Stderr, "warning: %s\n", w)
+		}
+	}
+	return nil
 }
 
 // Kind is a kind the generator yields.

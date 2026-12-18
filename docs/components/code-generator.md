@@ -219,6 +219,19 @@ Hand-written code that needs generated methods (e.g.
 `var _ resource.Managed = (*DBCluster)(nil)`) compiles only after
 `make generate`.
 
+## Warnings
+
+`make services` prints warnings for generator configs that compile but
+generate code that silently does nothing (`Warnings` in
+`codegen/internal/generator/warnings.go`):
+
+| Warning | Cause | Fix |
+|---------|-------|-----|
+| `Generate<Kind> sets no field from <Op>` | ACK finds no resource shape in the read output, e.g. a ReadOne output with several members; observe fills neither status nor the fields `DiffUpdatableParameters` compares | ignore the other output members in `ignore.field_paths` |
+
+They don't fail the run. `TestNoWarnings` generates every service of the
+repository and fails on any warning, so `make test` catches them.
+
 ## Commands
 
 ```sh

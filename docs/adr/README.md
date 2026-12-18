@@ -20,6 +20,7 @@ deliberate.
 | [0011](0011-credentials-sources.md) | Provider-specific credentials sources; namespace isolation by RBAC | Accepted |
 | [0012](0012-only-spec-tags.md) | Only spec tags are applied; AWS tags are ignored | Accepted |
 | [0013](0013-kind-history-links-pull-requests.md) | Kind history rows link pull requests, not commits | Accepted |
+| [0015](0015-merge-commits-keep-history.md) | Merge pull requests with merge commits; keep focused commits | Accepted |
 
 ## Writing an ADR
 

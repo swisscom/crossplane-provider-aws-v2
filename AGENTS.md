@@ -91,7 +91,10 @@ compiles after `make generate`.
   conversation, review requests, internal tickets, repositories or teams;
   no rejected alternatives or "not included" notes unless users would
   expect it otherwise.
-- Changes reach `main` through pull requests, not direct pushes. Fixes for a
+- Changes reach `main` through pull requests, not direct pushes, merged
+  with a merge commit, never squashed: fold fixups into the commit they
+  belong to before the merge
+  ([ADR 0015](docs/adr/0015-merge-commits-keep-history.md)). Fixes for a
   released version are backported to `release-X.Y`; releases are tags
   ([docs/development.md#releasing](docs/development.md#releasing)).
 - Definition of done: `docs/development.md#definition-of-done`.

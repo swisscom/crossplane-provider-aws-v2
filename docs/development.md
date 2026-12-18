@@ -76,6 +76,12 @@ coding agents follow.
   `importer: …`, `docs: …`. Body explains why. Sign off (`git commit -s`,
   [DCO](../DCO)). One logical change per commit; generated files go in the
   same commit as their cause.
+- **Merging**: pull requests are merged with a merge commit, never squashed
+  ([ADR 0015](adr/0015-merge-commits-keep-history.md)). Before the merge,
+  fold fixup commits ("fix lint", "review feedback") into the commit they
+  belong to with `git rebase -i`; every remaining commit builds and passes
+  tests. One topic per pull request. `git log --first-parent main` shows
+  one entry per pull request.
 - **No AI attribution**: don't add a `Co-authored-by` trailer (or similar)
   for AI agents, even when the tool adds one by default. Following the
   [Crossplane AI contribution policy](https://github.com/crossplane/crossplane/blob/main/AI_POLICY.md),

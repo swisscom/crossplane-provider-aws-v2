@@ -24,8 +24,8 @@ Generated from scratch on 2026-12-17 (`apis/servicecatalog/generator-config.yaml
 - **Drift** (unset fields aren't managed):
   - product and provisioning artifact: compared by ID. Names in the spec
     (`productName`, `provisioningArtifactName`) are resolved to IDs with
-    `DescribeProduct` on every observation, so a product that is replaced
-    by one with the same name is followed. A name that doesn't exist is an
+    `DescribeProduct` (cached for 15 minutes, see below), so a product that
+    is replaced by one with the same name is followed. A name that doesn't exist is an
     error. (`DescribeProvisioningArtifact` would be enough for the artifact,
     but returns nothing for products of imported portfolios.)
   - `provisioningParameters`: compared with
@@ -73,7 +73,28 @@ Generated from scratch on 2026-12-17 (`apis/servicecatalog/generator-config.yaml
 | `preCreate`, `preUpdate`, `preDelete` | name and idempotency tokens; mutually exclusive fields on create; `tagsIgnore` and `UsePreviousValue` on update; no terminate while changing |
 | `postUpdate` | records the parameters of the request |
 
+### AWS API calls
+
+Service Catalog charges per API call ($0.0007 after 1,000 free calls per
+account and month, read calls included); CloudFormation `DescribeStacks` is
+free. Responses that rarely or never change are cached in memory, shared by
+all provisioned products with the same provider config, region and accept
+language:
+
+| Call | Cached |
+|------|--------|
+| `DescribeProduct` (names in the spec) | 15 minutes, so that with a 10-minute poll interval every other poll reuses it |
+| `DescribeRecord` | completed records (`SUCCEEDED`, `FAILED`), 1 hour |
+| `GetProvisionedProductOutputs` | per last successful provisioning record, 1 hour |
+| `DescribeProvisionedProduct`, `DescribeStacks` | not cached: they detect drift |
+
+So an available provisioned product costs about one Service Catalog call
+per poll. The caches are lost when the provider restarts.
+
 ## Limitations
+
+- A product replaced by one with the same name is noticed up to 15 minutes
+  later (product cache).
 
 - A provisioning artifact name must be listed by `DescribeProduct`.
 - Changing tags requires a `RESOURCE_UPDATE` constraint with

@@ -32,6 +32,7 @@ import (
 	"github.com/swisscom/crossplane-provider-aws-v2/internal/controller/rds/utils"
 	"github.com/swisscom/crossplane-provider-aws-v2/internal/utils/jsonpatch"
 	"github.com/swisscom/crossplane-provider-aws-v2/internal/utils/pointer"
+	"github.com/swisscom/crossplane-provider-aws-v2/internal/utils/tags"
 )
 
 // error constants
@@ -836,7 +837,7 @@ func (s *shared) isUpToDate(ctx context.Context, cr *svcapitypes.DBInstance, out
 			// Capture all tags for observability
 			cr.Status.AtProvider.ObservedTags = append(cr.Status.AtProvider.ObservedTags, &svcapitypes.Tag{Key: tag.Key, Value: tag.Value})
 			// Filter only for diff purposes
-			if utils.ShouldIgnore(pointer.StringValue(tag.Key), ignore) {
+			if tags.ShouldIgnore(pointer.StringValue(tag.Key), ignore) {
 				continue
 			}
 			observedTags = append(observedTags, svcsdktypes.Tag{Key: tag.Key, Value: tag.Value})

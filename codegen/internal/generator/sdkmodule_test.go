@@ -18,8 +18,10 @@ package generator
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -50,5 +52,47 @@ type CreateDBClusterOutput struct {
 	want := []string{"CreateDBClusterInput.DestinationRegion"}
 	if !slices.Equal(got, want) {
 		t.Errorf("unexportedInputFields() = %v, want %v", got, want)
+	}
+}
+
+// TestResolveServiceModuleWithVendor checks that a vendor directory in the
+// provider, where go list leaves out module directories, doesn't stop the
+// module from being resolved.
+func TestResolveServiceModuleWithVendor(t *testing.T) {
+	const mod = "github.com/aws/aws-sdk-go-v2/service/servicecatalog"
+	repo := filepath.Join("..", "..", "..")
+	sum, err := os.ReadFile(filepath.Join(repo, "go.sum"))
+	if err != nil {
+		t.Skipf("no go.sum of the provider: %v", err)
+	}
+	cmd := exec.Command("go", "list", "-mod=mod", "-m", "-f", "{{.Version}} {{.Dir}}", mod)
+	cmd.Dir = repo
+	out, err := cmd.Output()
+	want := strings.Fields(string(out))
+	if err != nil || len(want) != 2 {
+		t.Skipf("%s not in the module cache: %v", mod, err)
+	}
+	m := module{Version: want[0], Dir: want[1]}
+
+	dir := t.TempDir()
+	gomod := "module example.com/provider\n\ngo 1.24\n\nrequire " + mod + " " + m.Version + "\n"
+	modules := "# " + mod + " " + m.Version + "\n## explicit\n"
+	for name, content := range map[string]string{"go.mod": gomod, "go.sum": string(sum), "vendor/modules.txt": modules} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("GOFLAGS", "")
+	t.Setenv("GOPROXY", "off")
+
+	o := Options{Service: "servicecatalog", OutputDir: dir}
+	if err := ResolveServiceModule(&o); err != nil {
+		t.Fatalf("ResolveServiceModule(...): %v", err)
+	}
+	if o.ServiceSDKDir != m.Dir || o.ServiceSDKVersion != m.Version {
+		t.Errorf("ResolveServiceModule(...): dir %q version %q, want %q %q", o.ServiceSDKDir, o.ServiceSDKVersion, m.Dir, m.Version)
 	}
 }

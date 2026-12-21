@@ -47,17 +47,8 @@ func ResolveServiceModule(o *Options) error {
 			return fmt.Errorf("cannot add %s to go.mod: %w", mod, err)
 		}
 	}
-	cmd := exec.Command("go", "list", "-m", "-json", mod) //nolint:gosec // module path built from a flag
-	cmd.Dir = o.OutputDir
-	out, err := cmd.Output()
+	m, err := listModule(o.OutputDir, mod)
 	if err != nil {
-		return fmt.Errorf("cannot resolve %s: %w", mod, err)
-	}
-	var m struct {
-		Version string `json:"Version"`
-		Dir     string `json:"Dir"`
-	}
-	if err := json.Unmarshal(out, &m); err != nil {
 		return err
 	}
 	if m.Dir == "" {
@@ -66,12 +57,37 @@ func ResolveServiceModule(o *Options) error {
 		if err := dl.Run(); err != nil {
 			return fmt.Errorf("cannot download %s: %w", mod, err)
 		}
-		return ResolveServiceModule(o)
+		if m, err = listModule(o.OutputDir, mod); err != nil {
+			return err
+		}
+		if m.Dir == "" {
+			return fmt.Errorf("cannot find the directory of %s %s after downloading it", mod, m.Version)
+		}
 	}
 	o.ServiceSDKVersion = m.Version
 	o.ServiceSDKDir = m.Dir
 	o.ModelName, err = modelName(m.Dir)
 	return err
+}
+
+type module struct {
+	Version string `json:"Version"`
+	Dir     string `json:"Dir"`
+}
+
+// listModule returns the version and the directory of a module in the
+// module cache. -mod=mod makes go list report the directory also if the
+// provider has a vendor directory, where it would leave it out.
+func listModule(dir, mod string) (module, error) {
+	cmd := exec.Command("go", "list", "-mod=mod", "-m", "-json", mod) //nolint:gosec // module path built from a flag
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return module{}, fmt.Errorf("cannot resolve %s: %w", mod, err)
+	}
+	var m module
+	err = json.Unmarshal(out, &m)
+	return m, err
 }
 
 func requires(gomod, mod string) bool {

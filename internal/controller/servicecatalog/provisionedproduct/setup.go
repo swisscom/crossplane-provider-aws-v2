@@ -22,6 +22,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	cfsdk "github.com/aws/aws-sdk-go-v2/service/cloudformation"
@@ -89,7 +90,7 @@ type cloudFormationClient interface {
 
 func init() {
 	configure = func(mgr ctrl.Manager, _ controller.Options) ([]option, []managed.ReconcilerOption, error) {
-		c := &customConnector{kube: mgr.GetClient(), usage: awsclient.NewUsageTracker(mgr.GetClient())}
+		c := &customConnector{kube: mgr.GetClient(), usage: awsclient.NewUsageTracker(mgr.GetClient()), caches: newCaches(time.Now)}
 		return nil, []managed.ReconcilerOption{managed.WithTypedExternalConnector[*svcapitypes.ProvisionedProduct](c)}, nil
 	}
 }
@@ -97,8 +98,9 @@ func init() {
 // customConnector replaces the generated connector: the controller needs a
 // CloudFormation client besides the Service Catalog one.
 type customConnector struct {
-	kube  client.Client
-	usage awsclient.Tracker
+	kube   client.Client
+	usage  awsclient.Tracker
+	caches *caches
 }
 
 func (c *customConnector) Connect(ctx context.Context, cr *svcapitypes.ProvisionedProduct) (managed.TypedExternalClient[*svcapitypes.ProvisionedProduct], error) {
@@ -108,7 +110,9 @@ func (c *customConnector) Connect(ctx context.Context, cr *svcapitypes.Provision
 	}
 	// Both clients are built from the same config, so that they share
 	// credentials, region and API options.
-	return newHooks(svcsdk.NewFromConfig(cfg), cfsdk.NewFromConfig(cfg)).external(c.kube), nil
+	h := newHooks(svcsdk.NewFromConfig(cfg), cfsdk.NewFromConfig(cfg))
+	h.caches = c.caches
+	return h.external(c.kube), nil
 }
 
 // hooks keeps what one reconcile read from AWS: the reconciler calls
@@ -116,6 +120,8 @@ func (c *customConnector) Connect(ctx context.Context, cr *svcapitypes.Provision
 type hooks struct {
 	client Client
 	cf     cloudFormationClient
+	// caches are shared by all reconciles; nil disables them.
+	caches *caches
 
 	// lastParameters is status.atProvider.lastProvisioningParameters
 	// before Observe replaces status.atProvider with the observed state.
@@ -202,7 +208,7 @@ func (h *hooks) diffProduct(ctx context.Context, cr *svcapitypes.ProvisionedProd
 			productID, artifactID = r.ProductId, r.ProvisioningArtifactId
 		}
 	}
-	desiredProductID, desiredArtifactID, err := h.desiredIDs(ctx, cr)
+	desiredProductID, desiredArtifactID, err := h.desiredIDs(ctx, cr, productID, artifactID)
 	if err != nil {
 		return nil, err
 	}
@@ -246,23 +252,48 @@ func (h *hooks) tagsChanged(ctx context.Context, cr *svcapitypes.ProvisionedProd
 }
 
 // desiredIDs returns the IDs of the product and the provisioning artifact
-// of the spec. Names are looked up with DescribeProduct every time, so that
-// a product that is replaced by one of the same name is followed.
-func (h *hooks) desiredIDs(ctx context.Context, cr *svcapitypes.ProvisionedProduct) (*string, *string, error) {
+// of the spec. Names are looked up with DescribeProduct, so that a product
+// that is replaced by one of the same name is followed. A cached result is
+// only trusted if it agrees with the current IDs: if a name isn't in it or
+// resolves to another ID, the product is described again, as a version
+// published, recreated or removed, or a product shared, after the result
+// was cached would otherwise be reported as drift or not found until the
+// cache expires.
+func (h *hooks) desiredIDs(ctx context.Context, cr *svcapitypes.ProvisionedProduct, currentProductID, currentArtifactID *string) (*string, *string, error) {
 	p := &cr.Spec.ForProvider
 	if err := validateExclusive(p); err != nil {
 		return nil, nil, err
 	}
-	productID, artifactID := p.ProductID, p.ProvisioningArtifactID
 	if p.ProductName == nil && p.ProvisioningArtifactName == nil {
-		return productID, artifactID, nil
+		return p.ProductID, p.ProvisioningArtifactID, nil
 	}
 	// DescribeProvisioningArtifact would be enough for the artifact, but it
 	// returns nothing for products of imported portfolios.
-	out, err := h.client.DescribeProduct(ctx, &svcsdk.DescribeProductInput{Id: p.ProductID, Name: p.ProductName, AcceptLanguage: p.AcceptLanguage})
+	out, cached, err := h.describeProduct(ctx, cr, true)
 	if err != nil {
-		return nil, nil, awsclient.Wrap(err, errDescribeProduct)
+		return nil, nil, err
 	}
+	productID, artifactID, err := resolveNames(p, out)
+	if !cached || (err == nil && !namesChanged(p, productID, artifactID, currentProductID, currentArtifactID)) {
+		return productID, artifactID, err
+	}
+	if out, _, err = h.describeProduct(ctx, cr, false); err != nil {
+		return nil, nil, err
+	}
+	return resolveNames(p, out)
+}
+
+// namesChanged reports whether a name of the spec resolves to an ID other
+// than the current one.
+func namesChanged(p *svcapitypes.ProvisionedProductParameters, productID, artifactID, currentProductID, currentArtifactID *string) bool {
+	return (p.ProductName != nil && aws.ToString(productID) != aws.ToString(currentProductID)) ||
+		(p.ProvisioningArtifactName != nil && aws.ToString(artifactID) != aws.ToString(currentArtifactID))
+}
+
+// resolveNames returns the IDs of the product and the provisioning artifact
+// of the spec, with names looked up in out.
+func resolveNames(p *svcapitypes.ProvisionedProductParameters, out *svcsdk.DescribeProductOutput) (*string, *string, error) {
+	productID, artifactID := p.ProductID, p.ProvisioningArtifactID
 	if p.ProductName != nil {
 		if out.ProductViewSummary == nil || out.ProductViewSummary.ProductId == nil {
 			return nil, nil, errors.Errorf(errProductNotFound, *p.ProductName)
@@ -416,6 +447,27 @@ func (h *hooks) condition(ctx context.Context, cr *svcapitypes.ProvisionedProduc
 	}
 }
 
+// describeProduct describes the product of the spec, by ID or name, and
+// reports whether the result came from the cache. The result is reused for
+// productTTL; with useCache false, AWS is asked and the cache refreshed.
+func (h *hooks) describeProduct(ctx context.Context, cr *svcapitypes.ProvisionedProduct, useCache bool) (*svcsdk.DescribeProductOutput, bool, error) {
+	p := &cr.Spec.ForProvider
+	key := cacheScope(cr) + "|id=" + aws.ToString(p.ProductID) + "|name=" + aws.ToString(p.ProductName)
+	if h.caches != nil && useCache {
+		if out, ok := h.caches.products.get(key); ok {
+			return out, true, nil
+		}
+	}
+	out, err := h.client.DescribeProduct(ctx, &svcsdk.DescribeProductInput{Id: p.ProductID, Name: p.ProductName, AcceptLanguage: p.AcceptLanguage})
+	if err != nil {
+		return nil, false, awsclient.Wrap(err, errDescribeProduct)
+	}
+	if h.caches != nil {
+		h.caches.products.set(key, out)
+	}
+	return out, false, nil
+}
+
 // record returns the record with the given ID, or nil without an ID.
 func (h *hooks) record(ctx context.Context, cr *svcapitypes.ProvisionedProduct, id *string) (*svcsdktypes.RecordDetail, error) {
 	if id == nil {
@@ -424,11 +476,21 @@ func (h *hooks) record(ctx context.Context, cr *svcapitypes.ProvisionedProduct, 
 	if r, ok := h.records[*id]; ok {
 		return r, nil
 	}
+	key := cacheScope(cr) + "|" + *id
+	if h.caches != nil {
+		if r, ok := h.caches.records.get(key); ok {
+			h.records[*id] = r
+			return r, nil
+		}
+	}
 	out, err := h.client.DescribeRecord(ctx, &svcsdk.DescribeRecordInput{Id: id, AcceptLanguage: cr.Spec.ForProvider.AcceptLanguage})
 	if err != nil {
 		return nil, awsclient.Wrap(err, errDescribeRecord)
 	}
 	h.records[*id] = out.RecordDetail
+	if h.caches != nil && recordCompleted(out.RecordDetail) {
+		h.caches.records.set(key, out.RecordDetail)
+	}
 	return out.RecordDetail, nil
 }
 
@@ -437,6 +499,14 @@ func (h *hooks) record(ctx context.Context, cr *svcapitypes.ProvisionedProduct, 
 func (h *hooks) getOutputs(ctx context.Context, cr *svcapitypes.ProvisionedProduct, d *svcsdktypes.ProvisionedProductDetail) ([]svcsdktypes.RecordOutput, error) {
 	if h.outputsRead || d.LastSuccessfulProvisioningRecordId == nil {
 		return h.outputs, nil
+	}
+	// The outputs change only with a new successful provisioning record.
+	key := cacheScope(cr) + "|" + aws.ToString(d.Id) + "|" + *d.LastSuccessfulProvisioningRecordId
+	if h.caches != nil {
+		if outputs, ok := h.caches.outputs.get(key); ok {
+			h.outputs, h.outputsRead = outputs, true
+			return outputs, nil
+		}
 	}
 	p := svcsdk.NewGetProvisionedProductOutputsPaginator(h.client, &svcsdk.GetProvisionedProductOutputsInput{
 		ProvisionedProductId: d.Id,
@@ -451,6 +521,9 @@ func (h *hooks) getOutputs(ctx context.Context, cr *svcapitypes.ProvisionedProdu
 		outputs = append(outputs, page.Outputs...)
 	}
 	h.outputs, h.outputsRead = outputs, true
+	if h.caches != nil {
+		h.caches.outputs.set(key, outputs)
+	}
 	return outputs, nil
 }
 

@@ -5,8 +5,9 @@ Manages an AWS Service Catalog provisioned product
 
 ## Origin
 
-Generated from scratch on 2026-12-17 (`apis/servicecatalog/generator-config.yaml`,
-`apis/servicecatalog/codegen.yaml`).
+Generated from scratch (`apis/servicecatalog/generator-config.yaml`,
+`apis/servicecatalog/codegen.yaml`), not imported. Most of the behavior
+below is hand-written in `setup.go` and `cache.go`.
 
 ## Behavior
 
@@ -24,9 +25,13 @@ Generated from scratch on 2026-12-17 (`apis/servicecatalog/generator-config.yaml
 - **Drift** (unset fields aren't managed):
   - product and provisioning artifact: compared by ID. Names in the spec
     (`productName`, `provisioningArtifactName`) are resolved to IDs with
-    `DescribeProduct` on every observation, so a product that is replaced
-    by one with the same name is followed. A name that doesn't exist is an
-    error. (`DescribeProvisioningArtifact` would be enough for the artifact,
+    `DescribeProduct` (cached for 15 minutes, see below), so a product that
+    is replaced by one with the same name is followed. A cached result is
+    only trusted if it agrees with what runs: if a name isn't in it or
+    resolves to another ID, the product is described again, so a version
+    published, recreated or removed, or a product shared, since then is
+    seen right away. A name that doesn't exist, or that several products
+    have, is an error. (`DescribeProvisioningArtifact` would be enough for the artifact,
     but returns nothing for products of imported portfolios.)
   - `provisioningParameters`: compared with
     `status.atProvider.lastProvisioningParameters` (the parameters of the
@@ -77,12 +82,70 @@ Generated from scratch on 2026-12-17 (`apis/servicecatalog/generator-config.yaml
 | `preCreate`, `preUpdate`, `preDelete` | name and idempotency tokens; mutually exclusive fields on create; `tagsIgnore` and `UsePreviousValue` on update; no terminate while changing |
 | `postUpdate` | records the parameters of the request |
 
+### AWS API calls
+
+Service Catalog API calls aren't free, read calls included (see
+[AWS Service Catalog pricing](https://aws.amazon.com/servicecatalog/pricing/));
+CloudFormation `DescribeStacks` is free. Responses that rarely or never
+change are cached in memory, shared by all provisioned products with the
+same provider config, region and accept language.
+
+The calls of a reconcile, by step; Service Catalog calls unless noted:
+
+| Step | Call | Made when | Cached |
+|------|------|-----------|--------|
+| Observe | `DescribeProvisionedProduct` | every reconcile; not found leads to Create | no: detects drift |
+| Observe | `DescribeRecord` of `lastProvisioningRecordID` | `tags` are set, or the status is `ERROR`/`TAINTED` (compared with the last request) | completed records (`SUCCEEDED`, `FAILED`), 24 hours |
+| Observe | `DescribeProduct` | `productName` or `provisioningArtifactName` is set | 15 minutes, so that with a 10-minute poll interval every other poll reuses it; described again if a name isn't in the cached result or resolves to an ID other than the current one, so once per poll while such a change is pending (e.g. an update AWS rejects) |
+| Observe | `GetProvisionedProductOutputs` | the provisioned product was provisioned successfully once, and isn't being deleted | per last successful provisioning record, 24 hours |
+| Observe | CloudFormation `DescribeStacks` (free) | status `AVAILABLE`, the parameters equal those of the last request, and there is a `CloudformationStackARN` output | no: detects drift; reused by Update |
+| Observe | `DescribeRecord` of `lastRecordID` | status `UNDER_CHANGE` (Creating or Deleting condition) | no: records in progress aren't cached |
+| Create | `ProvisionProduct` | the provisioned product doesn't exist | |
+| Update | `DescribeProvisioningParameters` | the version changes and the stack has parameters the spec doesn't set | no |
+| Update | `ListLaunchPaths` | as above, without `pathID`/`pathName`, and the last provisioning request was for another product | no |
+| Update | `UpdateProvisionedProduct` | the provisioned product isn't up to date | |
+| Delete | `TerminateProvisionedProduct` | the resource is deleted and the status isn't `UNDER_CHANGE` | |
+
+While the status is `UNDER_CHANGE` or `PLAN_IN_PROGRESS`, the resource is
+up to date and the drift calls (`DescribeProduct`, `DescribeStacks`, the
+tag check) are skipped.
+
+The TTLs mean different things. A product can change under the same name;
+most changes (a new, recreated or removed version) are noticed right away,
+as a cached product is described again when it doesn't agree with what
+runs, but a product replaced by one of the same name only after the TTL.
+Records and outputs are keyed by record IDs, which `DescribeProvisionedProduct`
+returns on every poll; a new create or update has a new record ID and so a
+new key. Their TTL only removes entries that are no longer used.
+
+So an available provisioned product costs one Service Catalog call
+(`DescribeProvisionedProduct`) and one free `DescribeStacks` per poll, plus
+a `DescribeProduct` whenever the cached product expires if the spec uses
+names: with a 10-minute poll interval, about 1.5 Service Catalog calls per
+poll with names and 1 without. The caches are lost when the provider
+restarts.
+
 ## Limitations
 
+- A product replaced by one with the same name is noticed up to 15 minutes
+  later (product cache).
 - A provisioning artifact name must be listed by `DescribeProduct`.
-- Changing tags requires a `RESOURCE_UPDATE` constraint with
-  `TagUpdatesOnProvisionedProduct: ALLOWED`; otherwise AWS rejects the
-  update. Tags in `tagsIgnore` are still sent on create.
+- Tags:
+  - Changing tags requires a `RESOURCE_UPDATE` constraint with
+    `TagUpdatesOnProvisionedProduct: ALLOWED`; otherwise AWS rejects the
+    update with `Tag updates not permitted`. The resource is then
+    `Synced=False` and retries until the spec changes or the tag is in
+    `tagsIgnore`.
+  - Tags are sent with every update, also when only parameters or the
+    version change. Without the constraint, an update with `tags: []` is
+    accepted, but removes the user tags from the CloudFormation stack and
+    its resources while Service Catalog still lists them. Don't set
+    `tags: []`; omit `tags` to leave them unchanged. Whether a shorter list
+    behaves the same (e.g. with `tagsIgnore` matching only some tags) isn't
+    known yet.
+  - Drift is compared with Service Catalog's tags of the last record, which
+    can differ from the stack's tags (see above).
+  - Tags in `tagsIgnore` are still sent on create.
 - `pathID`/`pathName`, `notificationARNs` and `provisioningPreferences`
   aren't compared: AWS doesn't return them.
 - Parameters of other provisioned product types (stack sets, Terraform) are
@@ -100,4 +163,4 @@ Generated from scratch on 2026-12-17 (`apis/servicecatalog/generator-config.yaml
 
 | Date | PR | Change |
 |------|--------|--------|
-| 2026-12-17 | | Generated from scratch |
+| 2026-12-17 | | Added: generated from scratch, with hand-written drift detection against the CloudFormation stack, `UsePreviousValue` for unset parameters, resolution of product and version names, and caching of Service Catalog reads |

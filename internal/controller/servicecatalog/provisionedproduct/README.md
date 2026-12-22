@@ -69,6 +69,9 @@ below is hand-written in `setup.go` and `cache.go`.
 - **Status**: the provisioned product detail (`id`, `arn`, `status`,
   `statusMessage`, record IDs, ...), the current `productID` and
   `provisioningArtifactID`, `outputs` and `lastProvisioningParameters`.
+  If Observe fails after `DescribeProvisionedProduct` (e.g. the product
+  can't be described), the IDs are still set and the previous outputs and
+  parameters are kept.
 - **Conditions**: Available with status `AVAILABLE`; while `UNDER_CHANGE`,
   Creating, Deleting or Unavailable by the type of the last record
   (`DescribeRecord`); Unavailable with the status message otherwise.
@@ -76,8 +79,8 @@ below is hand-written in `setup.go` and `cache.go`.
 | Hook | Why |
 |------|-----|
 | `configure` (custom connector) | CloudFormation client besides the Service Catalog one |
-| `preObserve` | name from the external name; keeps `lastProvisioningParameters`, which Observe would replace |
-| `isUpToDate` | names, parameters, tags and the status-dependent comparison above |
+| `preObserve` | name from the external name; keeps `lastProvisioningParameters` and `outputs`, which Observe replaces |
+| `isUpToDate` | restores the fields of the hooks in the status, then names, parameters, tags and the status-dependent comparison above |
 | `postObserve` | outputs, current IDs, `lastProvisioningParameters`, conditions |
 | `preCreate`, `preUpdate`, `preDelete` | name and idempotency tokens; mutually exclusive fields on create; `tagsIgnore` and `UsePreviousValue` on update; no terminate while changing |
 | `postUpdate` | records the parameters of the request |

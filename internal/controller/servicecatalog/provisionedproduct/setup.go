@@ -123,9 +123,11 @@ type hooks struct {
 	// caches are shared by all reconciles; nil disables them.
 	caches *caches
 
-	// lastParameters is status.atProvider.lastProvisioningParameters
-	// before Observe replaces status.atProvider with the observed state.
+	// lastParameters and lastOutputs are status.atProvider fields that the
+	// hooks set, from before Observe replaces status.atProvider with the
+	// observed state.
 	lastParameters []*svcapitypes.ProvisioningParameter
+	lastOutputs    map[string]*svcapitypes.ProvisionedProductOutput
 	outputs        []svcsdktypes.RecordOutput
 	outputsRead    bool
 	records        map[string]*svcsdktypes.RecordDetail
@@ -156,6 +158,7 @@ func (h *hooks) external(kube client.Client) *external {
 func (h *hooks) preObserve(_ context.Context, cr *svcapitypes.ProvisionedProduct, input *svcsdk.DescribeProvisionedProductInput) error {
 	input.Name = aws.String(meta.GetExternalName(cr))
 	h.lastParameters = copyParameters(cr.Status.AtProvider.LastProvisioningParameters)
+	h.lastOutputs = copyOutputs(cr.Status.AtProvider.Outputs)
 	return nil
 }
 
@@ -165,10 +168,16 @@ func (h *hooks) preObserve(_ context.Context, cr *svcapitypes.ProvisionedProduct
 // (ERROR, TAINTED), the spec is compared with that request instead of with
 // what runs, so that the request isn't repeated until the spec changes.
 func (h *hooks) isUpToDate(ctx context.Context, cr *svcapitypes.ProvisionedProduct, resp *svcsdk.DescribeProvisionedProductOutput) (bool, string, error) {
-	// Keep the last parameters if Observe fails after this point.
-	cr.Status.AtProvider.LastProvisioningParameters = h.lastParameters
-
+	// Observe replaced status.atProvider with the describe output, which
+	// has no fields set by the hooks. Fill them in now, as postObserve
+	// doesn't run if Observe fails after this point, but the reconciler
+	// still saves the status.
 	d := resp.ProvisionedProductDetail
+	at := &cr.Status.AtProvider
+	at.ProductID, at.ProvisioningArtifactID = d.ProductId, d.ProvisioningArtifactId
+	at.LastProvisioningParameters = h.lastParameters
+	at.Outputs = h.lastOutputs
+
 	h.detail = d
 	if d.Status == svcsdktypes.ProvisionedProductStatusUnderChange || d.Status == svcsdktypes.ProvisionedProductStatusPlanInProgress {
 		return true, "", nil
@@ -688,6 +697,17 @@ func preDelete(_ context.Context, cr *svcapitypes.ProvisionedProduct, input *svc
 // newToken returns an idempotency token for one request.
 func newToken() string {
 	return uuid.NewString()
+}
+
+func copyOutputs(in map[string]*svcapitypes.ProvisionedProductOutput) map[string]*svcapitypes.ProvisionedProductOutput {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]*svcapitypes.ProvisionedProductOutput, len(in))
+	for k, v := range in {
+		out[k] = v.DeepCopy()
+	}
+	return out
 }
 
 func copyParameters(in []*svcapitypes.ProvisioningParameter) []*svcapitypes.ProvisioningParameter {

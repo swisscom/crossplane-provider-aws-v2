@@ -793,3 +793,29 @@ func TestDelete(t *testing.T) {
 		})
 	}
 }
+
+func TestObserveKeepsStatusOnError(t *testing.T) {
+	m := mock(detail(), nil, "Size", "small")
+	m.sc.MockDescribeProduct = func(context.Context, *svcsdk.DescribeProductInput) (*svcsdk.DescribeProductOutput, error) {
+		return nil, &smithy.GenericAPIError{Code: "InvalidParametersException", Message: "Multiple products with name product found"}
+	}
+	outputs := map[string]*svcapitypes.ProvisionedProductOutput{"BucketName": {OutputValue: aws.String("bucket")}}
+	cr := provisionedProduct(withLastParams("Size", "small"), func(cr *svcapitypes.ProvisionedProduct) {
+		cr.Spec.ForProvider.ProductID = nil
+		cr.Spec.ForProvider.ProductName = aws.String("product")
+		cr.Status.AtProvider.Outputs = outputs
+	})
+	if _, err := m.external().Observe(context.Background(), cr); err == nil {
+		t.Fatal("Observe(...): no error, want the DescribeProduct error")
+	}
+	want := svcapitypes.CustomProvisionedProductObservation{
+		ProductID:                  aws.String(testProductID),
+		ProvisioningArtifactID:     aws.String(testArtifactID),
+		LastProvisioningParameters: params("Size", "small"),
+		Outputs:                    outputs,
+	}
+	got := cr.Status.AtProvider.CustomProvisionedProductObservation
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("status.atProvider after a failed Observe: -want, +got:\n%s", diff)
+	}
+}

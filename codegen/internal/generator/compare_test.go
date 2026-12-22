@@ -93,6 +93,14 @@ func TestDiffUpdatableParameters(t *testing.T) {
 // the test if the SDK module or the AWS API model isn't available.
 func generate(t *testing.T, svc string) string {
 	t.Helper()
+	out, _ := generateWithWarnings(t, svc)
+	return out
+}
+
+// generateWithWarnings generates a service of the provider with its
+// generator config and returns the output directory and the warnings.
+func generateWithWarnings(t *testing.T, svc string) (string, []string) {
+	t.Helper()
 	cacheDir, err := os.UserCacheDir()
 	if err != nil {
 		cacheDir = t.TempDir()
@@ -111,11 +119,13 @@ func generate(t *testing.T, svc string) string {
 		t.Skipf("aws-sdk-go-v2/service/%s not available: %v", svc, err)
 	}
 	o.OutputDir = t.TempDir()
+	var warnings []string
+	o.Warn = func(w string) { warnings = append(warnings, w) }
 	if err := Run(context.Background(), o); err != nil {
 		if strings.Contains(err.Error(), "fetch") {
 			t.Skipf("AWS API model not available: %v", err)
 		}
 		t.Fatal(err)
 	}
-	return o.OutputDir
+	return o.OutputDir, warnings
 }

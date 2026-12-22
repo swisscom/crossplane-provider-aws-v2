@@ -213,7 +213,8 @@ config afterwards.
   input's shape in `preCreate`.
 - **`fields.<F>` keys are AWS member names** (`Arn`, `LogGroupArn`), not
   Go names (`ARN`): with `from`, a key that differs only in case creates the
-  field, but the generated code never fills it.
+  field, but the generated code never fills it. `make services` warns
+  ([warnings](code-generator.md#warnings)).
 - **Several read operations**: ACK may pick a newer one that returns less
   (cloudwatchlogs `ListLogGroups` has no retention). Pin the one you want
   with `operations:` (`operation_type: ReadMany`) and ignore the other in
@@ -221,7 +222,8 @@ config afterwards.
 - **ReadOne output with several members** (servicecatalog
   `DescribeProvisionedProductOutput` has `ProvisionedProductDetail` and
   `CloudWatchDashboards`): no resource shape is found, so observe fills
-  nothing. Ignore the other members in `ignore.field_paths`.
+  nothing. Ignore the other members in `ignore.field_paths`. `make
+  services` warns ([warnings](code-generator.md#warnings)).
 - **Outputs of create, update and delete become status fields**:
   servicecatalog `ProvisionProductOutput.RecordDetail` added the record's
   fields (`recordID`, `recordErrors`, …) to `status.atProvider`. Ignore

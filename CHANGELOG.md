@@ -15,7 +15,8 @@ migration notes here
 - servicecatalog: `ProvisionedProduct`, with drift detection of the product,
   version, provisioning parameters (read from the CloudFormation stack) and
   tags, `tagsIgnore` for tags that must not be updated, and the outputs in
-  the status. Example:
+  the status. Parameters not set in the spec keep their value on update.
+  Example:
   `examples/servicecatalog/provisionedproduct.yaml`.
 - opensearch: `Domain`, including its access policy (`accessPolicies`, also
   as multi-line JSON), tags, engine upgrades and the master user password

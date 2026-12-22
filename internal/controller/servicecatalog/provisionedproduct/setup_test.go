@@ -54,6 +54,7 @@ const (
 	opDescribeRecord  = "DescribeRecord"
 	opGetOutputs      = "GetProvisionedProductOutputs"
 	opDescribeStacks  = "DescribeStacks"
+	opListLaunchPaths = "ListLaunchPaths"
 )
 
 func provisionedProduct(f ...func(*svcapitypes.ProvisionedProduct)) *svcapitypes.ProvisionedProduct {
@@ -141,6 +142,9 @@ func mock(d *svcsdktypes.ProvisionedProductDetail, record *svcsdktypes.RecordDet
 					ProductViewSummary:    &svcsdktypes.ProductViewSummary{Name: aws.String("product"), ProductId: aws.String(testProductID)},
 					ProvisioningArtifacts: []svcsdktypes.ProvisioningArtifact{{Id: aws.String("pa-other"), Name: aws.String("v2")}, {Id: aws.String(testArtifactID), Name: aws.String("v1")}},
 				}, nil
+			},
+			MockListLaunchPaths: func(context.Context, *svcsdk.ListLaunchPathsInput) (*svcsdk.ListLaunchPathsOutput, error) {
+				return &svcsdk.ListLaunchPathsOutput{LaunchPathSummaries: []svcsdktypes.LaunchPathSummary{{Id: aws.String("lp-only")}}}, nil
 			},
 		},
 		cf: &fake.MockCloudFormationClient{
@@ -562,6 +566,159 @@ func TestUpdate(t *testing.T) {
 			}
 			if diff := cmp.Diff(tc.lastParams, cr.Status.AtProvider.LastProvisioningParameters); diff != "" {
 				t.Errorf("status.atProvider.lastProvisioningParameters: -want, +got:\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestUpdateKeepsOmittedParameters(t *testing.T) {
+	cases := map[string]struct {
+		f         func(*svcapitypes.ProvisionedProduct)
+		newParams []string
+		want      []svcsdktypes.UpdateProvisioningParameter
+		describe  bool
+	}{
+		"SameVersion": {
+			f: func(cr *svcapitypes.ProvisionedProduct) {
+				cr.Spec.ForProvider.ProvisioningParameters = params("Size", "large")
+			},
+			want: []svcsdktypes.UpdateProvisioningParameter{
+				{Key: aws.String("Size"), Value: aws.String("large")},
+				{Key: aws.String("Other"), UsePreviousValue: true},
+				{Key: aws.String("Removed"), UsePreviousValue: true},
+			},
+		},
+		"NewVersionWithoutParameter": {
+			f: func(cr *svcapitypes.ProvisionedProduct) {
+				cr.Spec.ForProvider.ProvisioningArtifactID = aws.String("pa-new")
+			},
+			newParams: []string{"Size", "Other"},
+			want: []svcsdktypes.UpdateProvisioningParameter{
+				{Key: aws.String("Size"), Value: aws.String("small")},
+				{Key: aws.String("Other"), UsePreviousValue: true},
+			},
+			describe: true,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			cr := provisionedProduct(withLastParams("Size", "small"), tc.f)
+			m := mock(detail(), nil, "Size", "small", "Other", "x", "Removed", "y")
+			m.sc.MockDescribeProvisioningParameters = func(_ context.Context, in *svcsdk.DescribeProvisioningParametersInput) (*svcsdk.DescribeProvisioningParametersOutput, error) {
+				if got := aws.ToString(in.ProvisioningArtifactId); got != "pa-new" {
+					t.Errorf("DescribeProvisioningParameters ProvisioningArtifactId = %q, want pa-new", got)
+				}
+				out := &svcsdk.DescribeProvisioningParametersOutput{}
+				for _, k := range tc.newParams {
+					out.ProvisioningArtifactParameters = append(out.ProvisioningArtifactParameters, svcsdktypes.ProvisioningArtifactParameter{ParameterKey: aws.String(k)})
+				}
+				return out, nil
+			}
+			e := m.external()
+			obs, err := e.Observe(context.Background(), cr)
+			if err != nil {
+				t.Fatalf("Observe(...): %v", err)
+			}
+			if obs.ResourceUpToDate {
+				t.Fatal("Observe(...): up to date, want a diff")
+			}
+			if _, err := e.Update(context.Background(), cr); err != nil {
+				t.Fatalf("Update(...): %v", err)
+			}
+			in := m.sc.Calls["UpdateProvisionedProduct"][0].(*svcsdk.UpdateProvisionedProductInput) //nolint:forcetypeassert // recorded by the mock
+			if diff := cmp.Diff(tc.want, in.ProvisioningParameters, cmpopts.IgnoreUnexported(svcsdktypes.UpdateProvisioningParameter{})); diff != "" {
+				t.Errorf("ProvisioningParameters: -want, +got:\n%s", diff)
+			}
+			if got := len(m.sc.Calls["DescribeProvisioningParameters"]) > 0; got != tc.describe {
+				t.Errorf("DescribeProvisioningParameters called: %t, want %t", got, tc.describe)
+			}
+			if n := len(m.cf.Calls[opDescribeStacks]); n != 1 {
+				t.Errorf("DescribeStacks called %d times, want 1 (cached)", n)
+			}
+		})
+	}
+}
+
+func TestUpdateLaunchPath(t *testing.T) {
+	recordFor := func(productID string) *svcsdktypes.RecordDetail {
+		return &svcsdktypes.RecordDetail{ProductId: aws.String(productID), PathId: aws.String("lp-record")}
+	}
+	cases := map[string]struct {
+		f        func(*svcapitypes.ProvisionedProduct)
+		record   *svcsdktypes.RecordDetail
+		paths    []string
+		wantID   string
+		wantName string
+		wantList bool
+		wantErr  string
+	}{
+		"Spec": {
+			f:        func(cr *svcapitypes.ProvisionedProduct) { cr.Spec.ForProvider.PathName = aws.String("path") },
+			record:   recordFor(testProductID),
+			wantName: "path",
+		},
+		"LastRecord": {
+			record: recordFor(testProductID),
+			wantID: "lp-record",
+		},
+		"LastRecordOfOtherProduct": {
+			record:   recordFor("prod-other"),
+			paths:    []string{"lp-only"},
+			wantID:   "lp-only",
+			wantList: true,
+		},
+		"OnlyPath": {
+			paths:    []string{"lp-only"},
+			wantID:   "lp-only",
+			wantList: true,
+		},
+		"SeveralPaths": {
+			paths:    []string{"lp-1", "lp-2"},
+			wantList: true,
+			wantErr:  "set pathID or pathName",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			cr := provisionedProduct(withLastParams("Size", "small"), func(cr *svcapitypes.ProvisionedProduct) {
+				cr.Spec.ForProvider.ProvisioningArtifactID = aws.String("pa-new")
+			})
+			if tc.f != nil {
+				tc.f(cr)
+			}
+			m := mock(detail(), tc.record, "Size", "small", "Other", "x")
+			m.sc.MockListLaunchPaths = func(context.Context, *svcsdk.ListLaunchPathsInput) (*svcsdk.ListLaunchPathsOutput, error) {
+				out := &svcsdk.ListLaunchPathsOutput{}
+				for _, id := range tc.paths {
+					out.LaunchPathSummaries = append(out.LaunchPathSummaries, svcsdktypes.LaunchPathSummary{Id: aws.String(id)})
+				}
+				return out, nil
+			}
+			m.sc.MockDescribeProvisioningParameters = func(_ context.Context, in *svcsdk.DescribeProvisioningParametersInput) (*svcsdk.DescribeProvisioningParametersOutput, error) {
+				// Like AWS, which doesn't choose a path for this operation.
+				if in.PathId == nil && in.PathName == nil {
+					return nil, &smithy.GenericAPIError{Code: "InvalidParametersException", Message: "Either Path Id or Path Name needs to be specified"}
+				}
+				if aws.ToString(in.PathId) != tc.wantID || aws.ToString(in.PathName) != tc.wantName {
+					t.Errorf("DescribeProvisioningParameters path = (%q, %q), want (%q, %q)", aws.ToString(in.PathId), aws.ToString(in.PathName), tc.wantID, tc.wantName)
+				}
+				return &svcsdk.DescribeProvisioningParametersOutput{ProvisioningArtifactParameters: []svcsdktypes.ProvisioningArtifactParameter{
+					{ParameterKey: aws.String("Size")}, {ParameterKey: aws.String("Other")},
+				}}, nil
+			}
+			e := m.external()
+			if _, err := e.Observe(context.Background(), cr); err != nil {
+				t.Fatalf("Observe(...): %v", err)
+			}
+			_, err := e.Update(context.Background(), cr)
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Errorf("Update(...): %v", err)
+			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+				t.Errorf("Update(...): %v, want error containing %q", err, tc.wantErr)
+			}
+			if got := len(m.sc.Calls[opListLaunchPaths]) > 0; got != tc.wantList {
+				t.Errorf("ListLaunchPaths called: %t, want %t", got, tc.wantList)
 			}
 		})
 	}

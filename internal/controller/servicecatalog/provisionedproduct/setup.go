@@ -55,15 +55,18 @@ const (
 	msgUnderChange    = "the provisioned product is being updated"
 	msgPlanInProgress = "the provisioned product is awaiting plan approval"
 
-	errDescribeRecord    = "cannot describe the provisioning record"
-	errDescribeProduct   = "cannot describe the product"
-	errGetOutputs        = "cannot get the outputs of the provisioned product"
-	errDescribeStack     = "cannot describe the CloudFormation stack of the provisioned product"
-	errStackNotFound     = "the CloudFormation stack of the provisioned product does not exist"
-	errProductNotFound   = "product %q not found"
-	errArtifactNotFound  = "provisioning artifact %q not found in the product"
-	errProductExclusive  = "productID and productName are mutually exclusive"
-	errArtifactExclusive = "provisioningArtifactID and provisioningArtifactName are mutually exclusive"
+	errDescribeRecord     = "cannot describe the provisioning record"
+	errDescribeProduct    = "cannot describe the product"
+	errGetOutputs         = "cannot get the outputs of the provisioned product"
+	errDescribeParameters = "cannot describe the provisioning parameters of the new version"
+	errListLaunchPaths    = "cannot list the launch paths of the product"
+	errLaunchPath         = "cannot choose a launch path to describe the parameters of the new version: the product doesn't have exactly one, set pathID or pathName"
+	errDescribeStack      = "cannot describe the CloudFormation stack of the provisioned product"
+	errStackNotFound      = "the CloudFormation stack of the provisioned product does not exist"
+	errProductNotFound    = "product %q not found"
+	errArtifactNotFound   = "provisioning artifact %q not found in the product"
+	errProductExclusive   = "productID and productName are mutually exclusive"
+	errArtifactExclusive  = "provisioningArtifactID and provisioningArtifactName are mutually exclusive"
 )
 
 // Fields of ProvisionedProductParameters (JSON names) that isUpToDate
@@ -120,6 +123,12 @@ type hooks struct {
 	outputs        []svcsdktypes.RecordOutput
 	outputsRead    bool
 	records        map[string]*svcsdktypes.RecordDetail
+	stack          map[string]string
+	stackRead      bool
+
+	// detail and the desired IDs are what Observe found, for Update.
+	detail                              *svcsdktypes.ProvisionedProductDetail
+	desiredProductID, desiredArtifactID *string
 }
 
 func newHooks(c Client, cf cloudFormationClient) *hooks {
@@ -132,7 +141,7 @@ func (h *hooks) external(kube client.Client) *external {
 		e.isUpToDate = h.isUpToDate
 		e.postObserve = h.postObserve
 		e.preCreate = preCreate
-		e.preUpdate = preUpdate
+		e.preUpdate = h.preUpdate
 		e.postUpdate = postUpdate
 		e.preDelete = preDelete
 	}})
@@ -154,6 +163,7 @@ func (h *hooks) isUpToDate(ctx context.Context, cr *svcapitypes.ProvisionedProdu
 	cr.Status.AtProvider.LastProvisioningParameters = h.lastParameters
 
 	d := resp.ProvisionedProductDetail
+	h.detail = d
 	if d.Status == svcsdktypes.ProvisionedProductStatusUnderChange || d.Status == svcsdktypes.ProvisionedProductStatusPlanInProgress {
 		return true, "", nil
 	}
@@ -196,6 +206,7 @@ func (h *hooks) diffProduct(ctx context.Context, cr *svcapitypes.ProvisionedProd
 	if err != nil {
 		return nil, err
 	}
+	h.desiredProductID, h.desiredArtifactID = desiredProductID, desiredArtifactID
 	p := &cr.Spec.ForProvider
 	var diff []string
 	if desiredProductID != nil && *desiredProductID != aws.ToString(productID) {
@@ -311,6 +322,18 @@ func (h *hooks) parametersChanged(ctx context.Context, cr *svcapitypes.Provision
 // provisioned product, or nil if it has no stack, e.g. for stack sets or
 // Terraform.
 func (h *hooks) stackParameters(ctx context.Context, cr *svcapitypes.ProvisionedProduct, d *svcsdktypes.ProvisionedProductDetail) (map[string]string, error) {
+	if h.stackRead {
+		return h.stack, nil
+	}
+	params, err := h.readStackParameters(ctx, cr, d)
+	if err != nil {
+		return nil, err
+	}
+	h.stack, h.stackRead = params, true
+	return params, nil
+}
+
+func (h *hooks) readStackParameters(ctx context.Context, cr *svcapitypes.ProvisionedProduct, d *svcsdktypes.ProvisionedProductDetail) (map[string]string, error) {
 	outputs, err := h.getOutputs(ctx, cr, d)
 	if err != nil {
 		return nil, err
@@ -452,9 +475,16 @@ func preCreate(_ context.Context, cr *svcapitypes.ProvisionedProduct, input *svc
 	return nil
 }
 
-func preUpdate(_ context.Context, cr *svcapitypes.ProvisionedProduct, input *svcsdk.UpdateProvisionedProductInput) error {
+func (h *hooks) preUpdate(ctx context.Context, cr *svcapitypes.ProvisionedProduct, input *svcsdk.UpdateProvisionedProductInput) error {
 	input.ProvisionedProductName = aws.String(meta.GetExternalName(cr))
 	input.UpdateToken = aws.String(newToken())
+	keep, err := h.omittedParameters(ctx, cr)
+	if err != nil {
+		return err
+	}
+	for _, k := range keep {
+		input.ProvisioningParameters = append(input.ProvisioningParameters, svcsdktypes.UpdateProvisioningParameter{Key: aws.String(k), UsePreviousValue: true})
+	}
 	if rules := ignoreRules(cr); len(rules) > 0 {
 		input.Tags = slices.DeleteFunc(input.Tags, func(t svcsdktypes.Tag) bool {
 			return tags.ShouldIgnore(aws.ToString(t.Key), rules)
@@ -465,6 +495,95 @@ func preUpdate(_ context.Context, cr *svcapitypes.ProvisionedProduct, input *svc
 		}
 	}
 	return nil
+}
+
+// omittedParameters returns the keys of the stack parameters that the spec
+// doesn't set. They are sent with UsePreviousValue, because AWS resets
+// parameters that an update omits to their defaults; unset fields aren't
+// managed. On a version change, only parameters the new version has are
+// kept, as CloudFormation rejects unknown ones.
+func (h *hooks) omittedParameters(ctx context.Context, cr *svcapitypes.ProvisionedProduct) ([]string, error) {
+	if h.detail == nil {
+		return nil, nil
+	}
+	stack, err := h.stackParameters(ctx, cr, h.detail)
+	if err != nil || len(stack) == 0 {
+		return nil, err
+	}
+	p := &cr.Spec.ForProvider
+	spec := parameterMap(p.ProvisioningParameters)
+	var keys []string
+	for k := range stack {
+		if _, ok := spec[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	if a := h.desiredArtifactID; a != nil && *a != aws.ToString(h.detail.ProvisioningArtifactId) {
+		if keys, err = h.inVersion(ctx, cr, a, keys); err != nil {
+			return nil, err
+		}
+	}
+	slices.Sort(keys)
+	return keys, nil
+}
+
+// inVersion returns the keys that the parameters of a provisioning artifact
+// have.
+func (h *hooks) inVersion(ctx context.Context, cr *svcapitypes.ProvisionedProduct, artifactID *string, keys []string) ([]string, error) {
+	p := &cr.Spec.ForProvider
+	productID := h.desiredProductID
+	if productID == nil {
+		productID = h.detail.ProductId
+	}
+	pathID, pathName, err := h.launchPath(ctx, cr, productID)
+	if err != nil {
+		return nil, err
+	}
+	out, err := h.client.DescribeProvisioningParameters(ctx, &svcsdk.DescribeProvisioningParametersInput{
+		ProductId:              productID,
+		ProvisioningArtifactId: artifactID,
+		PathId:                 pathID,
+		PathName:               pathName,
+		AcceptLanguage:         p.AcceptLanguage,
+	})
+	if err != nil {
+		return nil, awsclient.Wrap(err, errDescribeParameters)
+	}
+	return slices.DeleteFunc(keys, func(k string) bool {
+		return !slices.ContainsFunc(out.ProvisioningArtifactParameters, func(ap svcsdktypes.ProvisioningArtifactParameter) bool {
+			return aws.ToString(ap.ParameterKey) == k
+		})
+	}), nil
+}
+
+// launchPath returns the launch path for DescribeProvisioningParameters,
+// which, unlike ProvisionProduct and UpdateProvisionedProduct, doesn't
+// choose one itself: the path of the spec, else the path of the last
+// provisioning request if it was for the same product, else the only path
+// of the product.
+func (h *hooks) launchPath(ctx context.Context, cr *svcapitypes.ProvisionedProduct, productID *string) (*string, *string, error) {
+	p := &cr.Spec.ForProvider
+	if p.PathID != nil || p.PathName != nil {
+		return p.PathID, p.PathName, nil
+	}
+	r, err := h.record(ctx, cr, h.detail.LastProvisioningRecordId)
+	if err != nil {
+		return nil, nil, err
+	}
+	if r != nil && r.PathId != nil && aws.ToString(r.ProductId) == aws.ToString(productID) {
+		return r.PathId, nil, nil
+	}
+	out, err := h.client.ListLaunchPaths(ctx, &svcsdk.ListLaunchPathsInput{ProductId: productID, AcceptLanguage: p.AcceptLanguage})
+	if err != nil {
+		return nil, nil, awsclient.Wrap(err, errListLaunchPaths)
+	}
+	if len(out.LaunchPathSummaries) != 1 || out.NextPageToken != nil {
+		return nil, nil, errors.New(errLaunchPath)
+	}
+	return out.LaunchPathSummaries[0].Id, nil, nil
 }
 
 func ignoreRules(cr *svcapitypes.ProvisionedProduct) []string {

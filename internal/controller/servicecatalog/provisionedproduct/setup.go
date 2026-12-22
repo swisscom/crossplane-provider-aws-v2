@@ -18,6 +18,8 @@ package provisionedproduct
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"maps"
 	"slices"
@@ -34,6 +36,8 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/google/uuid"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -47,6 +51,16 @@ const (
 	// outputStackARN is the output with the stack ARN that Service Catalog
 	// adds to provisioned products of CloudFormation products.
 	outputStackARN = "CloudformationStackARN"
+	// tagSetKey is a tag the controller adds with a hash of the managed tags.
+	// Service Catalog replaces its tags of a provisioned product only if an
+	// update adds or changes a tag; an update that only removes tags leaves
+	// them in Service Catalog but removes them from the CloudFormation stack.
+	// The hash changes with every change of the managed tags, so a removal
+	// is applied to both.
+	tagSetKey = "aws2.crossplane.io/tag-set"
+	// usageTagUpdates is the usage instruction of DescribeProvisioningParameters
+	// that says whether a product allows tag updates.
+	usageTagUpdates = "tagUpdateOnProvisionedProduct"
 	// noEchoValue is what CloudFormation returns for NoEcho parameters.
 	noEchoValue = "****"
 
@@ -55,6 +69,8 @@ const (
 
 	msgUnderChange    = "the provisioned product is being updated"
 	msgPlanInProgress = "the provisioned product is awaiting plan approval"
+
+	msgTagUpdatesNotAllowed = "the tags differ from the spec, but the product doesn't allow tag updates (RESOURCE_UPDATE constraint with TagUpdatesOnProvisionedProduct: ALLOWED), so they aren't updated"
 
 	errDescribeRecord     = "cannot describe the provisioning record"
 	errDescribeProduct    = "cannot describe the product"
@@ -68,6 +84,15 @@ const (
 	errArtifactNotFound   = "provisioning artifact %q not found in the product"
 	errProductExclusive   = "productID and productName are mutually exclusive"
 	errArtifactExclusive  = "provisioningArtifactID and provisioningArtifactName are mutually exclusive"
+)
+
+// The TagsSynced condition tells whether the tags in AWS are those of the
+// spec. It is False if they differ but the product doesn't allow tag
+// updates; Synced isn't affected.
+const (
+	conditionTagsSynced        xpv2.ConditionType   = "TagsSynced"
+	reasonTagsSynced           xpv2.ConditionReason = "Synced"
+	reasonTagUpdatesNotAllowed xpv2.ConditionReason = "TagUpdatesNotAllowed"
 )
 
 // Fields of ProvisionedProductParameters (JSON names) that isUpToDate
@@ -133,6 +158,10 @@ type hooks struct {
 	records        map[string]*svcsdktypes.RecordDetail
 	stack          map[string]string
 	stackRead      bool
+
+	// tagsChecked and tagsBlocked are the result of the tag comparison:
+	// whether it ran, and whether the tags differ but can't be updated.
+	tagsChecked, tagsBlocked bool
 
 	// detail and the desired IDs are what Observe found, for Update.
 	detail                              *svcsdktypes.ProvisionedProductDetail
@@ -233,9 +262,11 @@ func (h *hooks) diffProduct(ctx context.Context, cr *svcapitypes.ProvisionedProd
 	return diff, nil
 }
 
-// tagsChanged reports whether a tag of the spec, except ignored ones, is
-// missing or different in the tags of the last provisioning request, which
-// AWS returns with the record. Tags that are only in AWS aren't compared.
+// tagsChanged reports whether the managed tags of the spec differ from
+// Service Catalog's tags of the provisioned product, which AWS returns with
+// the last provisioning record. Tags matching tagsIgnore, tags starting
+// with aws: and the tag-set tag aren't compared; a missing tag-set tag
+// isn't a difference.
 func (h *hooks) tagsChanged(ctx context.Context, cr *svcapitypes.ProvisionedProduct, d *svcsdktypes.ProvisionedProductDetail) (bool, error) {
 	if cr.Spec.ForProvider.Tags == nil {
 		return false, nil
@@ -244,20 +275,98 @@ func (h *hooks) tagsChanged(ctx context.Context, cr *svcapitypes.ProvisionedProd
 	if err != nil || r == nil {
 		return false, err
 	}
-	observed := make(map[string]string, len(r.RecordTags))
-	for _, t := range r.RecordTags {
-		observed[aws.ToString(t.Key)] = aws.ToString(t.Value)
+	h.tagsChecked = true
+	if !tagsDiffer(managedTags(cr), recordTags(r), ignoreRules(cr)) {
+		return false, nil
 	}
+	if !h.tagUpdatesAllowed(ctx, cr, d) {
+		h.tagsBlocked = true
+		return false, nil
+	}
+	return true, nil
+}
+
+// tagUpdatesAllowed reports whether the product allows tag updates, which
+// AWS returns as a usage instruction of DescribeProvisioningParameters. If
+// that can't be found out, it reports true, so that AWS decides.
+func (h *hooks) tagUpdatesAllowed(ctx context.Context, cr *svcapitypes.ProvisionedProduct, d *svcsdktypes.ProvisionedProductDetail) bool {
+	pathID, pathName, err := h.launchPath(ctx, cr, d.ProductId)
+	if err != nil {
+		return true
+	}
+	key := cacheScope(cr) + "|" + aws.ToString(d.ProductId) + "|" + aws.ToString(pathID) + "|" + aws.ToString(pathName)
+	if h.caches != nil {
+		if allowed, ok := h.caches.tagUpdates.get(key); ok {
+			return allowed
+		}
+	}
+	out, err := h.client.DescribeProvisioningParameters(ctx, &svcsdk.DescribeProvisioningParametersInput{
+		ProductId:              d.ProductId,
+		ProvisioningArtifactId: d.ProvisioningArtifactId,
+		PathId:                 pathID,
+		PathName:               pathName,
+		AcceptLanguage:         cr.Spec.ForProvider.AcceptLanguage,
+	})
+	if err != nil {
+		return true
+	}
+	allowed := true
+	for _, u := range out.UsageInstructions {
+		if aws.ToString(u.Type) == usageTagUpdates {
+			allowed = aws.ToString(u.Value) == "ALLOWED"
+		}
+	}
+	if h.caches != nil {
+		h.caches.tagUpdates.set(key, allowed)
+	}
+	return allowed
+}
+
+// managedTags returns the tags of the spec without those matching
+// tagsIgnore and the tag-set tag.
+func managedTags(cr *svcapitypes.ProvisionedProduct) map[string]string {
 	rules := ignoreRules(cr)
+	m := map[string]string{}
 	for _, t := range cr.Spec.ForProvider.Tags {
-		if t == nil || tags.ShouldIgnore(aws.ToString(t.Key), rules) {
+		if t == nil || aws.ToString(t.Key) == tagSetKey || tags.ShouldIgnore(aws.ToString(t.Key), rules) {
 			continue
 		}
-		if v, ok := observed[aws.ToString(t.Key)]; !ok || v != aws.ToString(t.Value) {
-			return true, nil
-		}
+		m[aws.ToString(t.Key)] = aws.ToString(t.Value)
 	}
-	return false, nil
+	return m
+}
+
+func recordTags(r *svcsdktypes.RecordDetail) map[string]string {
+	m := make(map[string]string, len(r.RecordTags))
+	for _, t := range r.RecordTags {
+		m[aws.ToString(t.Key)] = aws.ToString(t.Value)
+	}
+	return m
+}
+
+// tagsDiffer reports whether the managed tags differ from the observed
+// ones that the controller manages.
+func tagsDiffer(managed, observed map[string]string, rules []string) bool {
+	n := 0
+	for k, v := range observed {
+		if k == tagSetKey || awsclient.IsAWSTag(k) || tags.ShouldIgnore(k, rules) {
+			continue
+		}
+		if mv, ok := managed[k]; !ok || mv != v {
+			return true
+		}
+		n++
+	}
+	return n != len(managed)
+}
+
+// tagSetHash returns the value of the tag-set tag for the managed tags.
+func tagSetHash(managed map[string]string) string {
+	h := sha256.New()
+	for _, k := range slices.Sorted(maps.Keys(managed)) {
+		h.Write([]byte(k + "=" + managed[k] + "\n"))
+	}
+	return hex.EncodeToString(h.Sum(nil))[:12]
 }
 
 // desiredIDs returns the IDs of the product and the provisioning artifact
@@ -427,6 +536,12 @@ func (h *hooks) postObserve(ctx context.Context, cr *svcapitypes.ProvisionedProd
 		return obs, err
 	}
 	cr.SetConditions(c)
+	switch {
+	case h.tagsBlocked:
+		cr.SetConditions(xpv2.Condition{Type: conditionTagsSynced, Status: corev1.ConditionFalse, LastTransitionTime: metav1.Now(), Reason: reasonTagUpdatesNotAllowed, Message: msgTagUpdatesNotAllowed})
+	case h.tagsChecked:
+		cr.SetConditions(xpv2.Condition{Type: conditionTagsSynced, Status: corev1.ConditionTrue, LastTransitionTime: metav1.Now(), Reason: reasonTagsSynced})
+	}
 	return obs, nil
 }
 
@@ -554,6 +669,10 @@ func preCreate(_ context.Context, cr *svcapitypes.ProvisionedProduct, input *svc
 	}
 	input.ProvisionedProductName = aws.String(meta.GetExternalName(cr))
 	input.ProvisionToken = aws.String(newToken())
+	if cr.Spec.ForProvider.Tags != nil {
+		input.Tags = slices.DeleteFunc(input.Tags, func(t svcsdktypes.Tag) bool { return aws.ToString(t.Key) == tagSetKey })
+		input.Tags = append(input.Tags, svcsdktypes.Tag{Key: aws.String(tagSetKey), Value: aws.String(tagSetHash(managedTags(cr)))})
+	}
 	return nil
 }
 
@@ -567,16 +686,68 @@ func (h *hooks) preUpdate(ctx context.Context, cr *svcapitypes.ProvisionedProduc
 	for _, k := range keep {
 		input.ProvisioningParameters = append(input.ProvisioningParameters, svcsdktypes.UpdateProvisioningParameter{Key: aws.String(k), UsePreviousValue: true})
 	}
-	if rules := ignoreRules(cr); len(rules) > 0 {
-		input.Tags = slices.DeleteFunc(input.Tags, func(t svcsdktypes.Tag) bool {
-			return tags.ShouldIgnore(aws.ToString(t.Key), rules)
-		})
-		if len(input.Tags) == 0 {
-			// An empty list would remove all tags, nil keeps them.
-			input.Tags = nil
+	switch {
+	case h.tagsBlocked:
+		// Without tag updates allowed, AWS rejects the whole update if the
+		// tags differ; omitted tags stay as they are.
+		input.Tags = nil
+	case cr.Spec.ForProvider.Tags != nil:
+		if input.Tags, err = h.updateTags(ctx, cr); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// updateTags returns the tags of an update: the managed tags, the tags of
+// Service Catalog matching tagsIgnore with their current values, as AWS
+// replaces all tags with those of the request, and the tag-set tag if
+// Service Catalog has it or the managed tags change. Without the tag-set
+// tag and with unchanged tags, AWS doesn't see a tag change, so that the
+// update also works without TagUpdatesOnProvisionedProduct.
+func (h *hooks) updateTags(ctx context.Context, cr *svcapitypes.ProvisionedProduct) ([]svcsdktypes.Tag, error) {
+	observed, err := h.observedTags(ctx, cr)
+	if err != nil {
+		return nil, err
+	}
+	managed := managedTags(cr)
+	rules := ignoreRules(cr)
+	send := maps.Clone(managed)
+	for k, v := range observed {
+		if k != tagSetKey && !awsclient.IsAWSTag(k) && tags.ShouldIgnore(k, rules) {
+			send[k] = v
+		}
+	}
+	if _, ok := observed[tagSetKey]; ok || tagsDiffer(managed, observed, rules) {
+		send[tagSetKey] = tagSetHash(managed)
+	}
+	return tagList(send), nil
+}
+
+// observedTags returns Service Catalog's tags of the provisioned product
+// that Observe found, from its last provisioning record.
+func (h *hooks) observedTags(ctx context.Context, cr *svcapitypes.ProvisionedProduct) (map[string]string, error) {
+	if h.detail == nil {
+		return map[string]string{}, nil
+	}
+	r, err := h.record(ctx, cr, h.detail.LastProvisioningRecordId)
+	if err != nil || r == nil {
+		return map[string]string{}, err
+	}
+	return recordTags(r), nil
+}
+
+// tagList returns the tags sorted by key, or nil for none: an empty list
+// would remove the tags of the stack, nil keeps them.
+func tagList(m map[string]string) []svcsdktypes.Tag {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make([]svcsdktypes.Tag, 0, len(m))
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		out = append(out, svcsdktypes.Tag{Key: aws.String(k), Value: aws.String(m[k])})
+	}
+	return out
 }
 
 // omittedParameters returns the keys of the stack parameters that the spec

@@ -21,6 +21,7 @@ deliberate.
 | [0012](0012-only-spec-tags.md) | Only spec tags are applied; AWS tags are ignored | Accepted |
 | [0013](0013-kind-history-links-pull-requests.md) | Kind history rows link pull requests, not commits | Accepted |
 | [0014](0014-generated-fake-sdk-clients.md) | Generated fake SDK clients for tests | Accepted |
+| [0016](0016-service-catalog-tag-set-tag.md) | A tag-set tag lets ProvisionedProduct remove tags | Accepted |
 
 ## Writing an ADR
 

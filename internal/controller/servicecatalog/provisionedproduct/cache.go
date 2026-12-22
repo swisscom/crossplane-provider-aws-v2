@@ -40,6 +40,10 @@ const (
 	// are described again once a day.
 	recordTTL  = 24 * time.Hour
 	outputsTTL = 24 * time.Hour
+	// tagUpdatesTTL is how long it is reused whether a product allows tag
+	// updates. It is only looked up when tags differ, and changes when an
+	// administrator changes the product's constraints.
+	tagUpdatesTTL = time.Hour
 )
 
 // caches keep Service Catalog responses across reconciles of all
@@ -49,6 +53,9 @@ type caches struct {
 	products *ttlCache[*svcsdk.DescribeProductOutput]
 	records  *ttlCache[*svcsdktypes.RecordDetail]
 	outputs  *ttlCache[[]svcsdktypes.RecordOutput]
+	// tagUpdates says whether a product allows tag updates, by product
+	// and launch path.
+	tagUpdates *ttlCache[bool]
 }
 
 func newCaches(now func() time.Time) *caches {
@@ -56,6 +63,8 @@ func newCaches(now func() time.Time) *caches {
 		products: newTTLCache[*svcsdk.DescribeProductOutput](productTTL, now),
 		records:  newTTLCache[*svcsdktypes.RecordDetail](recordTTL, now),
 		outputs:  newTTLCache[[]svcsdktypes.RecordOutput](outputsTTL, now),
+
+		tagUpdates: newTTLCache[bool](tagUpdatesTTL, now),
 	}
 }
 

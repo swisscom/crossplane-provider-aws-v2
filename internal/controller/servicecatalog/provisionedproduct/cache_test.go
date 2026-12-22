@@ -206,3 +206,17 @@ func TestCachesRefetchProductOnChangedID(t *testing.T) {
 		t.Errorf("DescribeProduct called %d times in the next reconcile, want 0 (cached)", got)
 	}
 }
+
+func TestCachesTagUpdates(t *testing.T) {
+	c := newCaches((&clock{t: time.Unix(0, 0)}).now)
+	cr := provisionedProduct(withNames, withLastParams("Size", "small"), withTags("team", "a"))
+	r := completedRecord()
+	r.RecordTags = append(r.RecordTags, svcsdktypes.RecordTag{Key: aws.String("old"), Value: aws.String("x")})
+	m := mock(detail(), r, "Size", "small")
+	m.sc.MockDescribeProvisioningParameters = usage("NOT_ALLOWED")
+	for i, want := range []int{1, 0} {
+		if got := observe(t, c, m, cr)["DescribeProvisioningParameters"]; got != want {
+			t.Errorf("reconcile %d: DescribeProvisioningParameters called %d times, want %d", i+1, got, want)
+		}
+	}
+}

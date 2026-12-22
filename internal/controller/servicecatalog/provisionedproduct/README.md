@@ -39,21 +39,23 @@ below is hand-written in `setup.go` and `cache.go`.
     parameters (`DescribeStacks` on the `CloudformationStackARN` output).
     Values are compared without surrounding spaces, as CloudFormation trims
     them; `NoEcho` parameters are skipped.
-  - `tags`: every spec tag must be in the tags of the last provisioning
-    request (`DescribeRecord` of `lastProvisioningRecordID`), except tags
-    matching `tagsIgnore` (an exact key or a prefix with a trailing `*`).
-    Tags only in AWS aren't compared, so removing a tag from the spec
-    doesn't trigger an update.
+  - `tags` (only if set; without `tags`, tags aren't managed): compared
+    exactly with Service Catalog's tags of the provisioned product, which
+    AWS returns with the last provisioning request (`DescribeRecord` of
+    `lastProvisioningRecordID`). A tag in AWS that isn't in the spec is a
+    difference, so removing a tag from the spec triggers an update. Not
+    compared: tags matching `tagsIgnore` (an exact key or a prefix with a
+    trailing `*`), tags starting with `aws:`, and the tag-set tag (see
+    [Tags](#tags)). If they differ but the product doesn't allow tag
+    updates, they count as up to date and aren't updated (see below).
   - While the status is `UNDER_CHANGE` or `PLAN_IN_PROGRESS`, AWS rejects
     updates, so the resource is up to date.
   - With status `ERROR` or `TAINTED`, the spec is compared with the last
     request (`DescribeRecord` of `lastProvisioningRecordID`) instead of what
     runs, so that a failed request isn't repeated until the spec changes.
-- **Update**: `UpdateProvisionedProduct` with the spec, without tags
-  matching `tagsIgnore`, and a new idempotency token. If all tags are
-  ignored, no tags are sent, which leaves the tags in AWS unchanged. On
-  success the parameters are recorded in
-  `status.atProvider.lastProvisioningParameters`.
+- **Update**: `UpdateProvisionedProduct` with the spec and a new
+  idempotency token; for the tags, see [Tags](#tags). On success the
+  parameters are recorded in `status.atProvider.lastProvisioningParameters`.
   - AWS resets parameters that an update omits to their defaults, so
     parameters of the CloudFormation stack that the spec doesn't set are
     sent with `UsePreviousValue`: unset parameters aren't managed, and
@@ -75,6 +77,9 @@ below is hand-written in `setup.go` and `cache.go`.
 - **Conditions**: Available with status `AVAILABLE`; while `UNDER_CHANGE`,
   Creating, Deleting or Unavailable by the type of the last record
   (`DescribeRecord`); Unavailable with the status message otherwise.
+  `TagsSynced` is True if the tags in AWS are those of the spec, and
+  False with reason `TagUpdatesNotAllowed` if they differ but the product
+  doesn't allow tag updates; `Synced` isn't affected.
 
 | Hook | Why |
 |------|-----|
@@ -82,8 +87,59 @@ below is hand-written in `setup.go` and `cache.go`.
 | `preObserve` | name from the external name; keeps `lastProvisioningParameters` and `outputs`, which Observe replaces |
 | `isUpToDate` | restores the fields of the hooks in the status, then names, parameters, tags and the status-dependent comparison above |
 | `postObserve` | outputs, current IDs, `lastProvisioningParameters`, conditions |
-| `preCreate`, `preUpdate`, `preDelete` | name and idempotency tokens; mutually exclusive fields on create; `tagsIgnore` and `UsePreviousValue` on update; no terminate while changing |
+| `preCreate`, `preUpdate`, `preDelete` | name and idempotency tokens; mutually exclusive fields on create; the tag-set tag; ignored tags and `UsePreviousValue` on update; no terminate while changing |
 | `postUpdate` | records the parameters of the request |
+
+### Tags
+
+How AWS applies the `Tags` of `UpdateProvisionedProduct`, as tested (AWS
+doesn't document it):
+
+| The request's tags | Service Catalog's tags | Tags of the stack and its resources |
+|--------------------|------------------------|-------------------------------------|
+| add a tag or change a value | replaced by the request's tags | replaced by the request's tags |
+| only remove tags (a shorter list, `[]`) | unchanged | replaced by the request's tags |
+| omitted | unchanged | unchanged |
+
+Adding a tag or changing a value requires a `RESOURCE_UPDATE` constraint
+with `TagUpdatesOnProvisionedProduct: ALLOWED`; removing doesn't.
+
+So that a removal reaches both
+([ADR 0016](../../../../docs/adr/0016-service-catalog-tag-set-tag.md)), the
+controller adds the tag `aws2.crossplane.io/tag-set` with a hash of the
+managed tags (the spec's tags without those matching `tagsIgnore`). It changes with every change of
+the managed tags, so every update that changes them is a change for AWS.
+The tag is sent on create, and on update if Service Catalog has it or the
+managed tags change. A provisioned product without it (created before, or
+adopted) gets it with its first tag change; until then, updates of the
+parameters or the version send the unchanged tags, which isn't a tag
+change, so they also work without the constraint.
+
+Whether a product allows tag updates is in the usage instructions of
+`DescribeProvisioningParameters` (`tagUpdateOnProvisionedProduct`). The
+controller reads it only if the tags differ, and caches it for an hour.
+If tag updates aren't allowed, the tags aren't updated: the resource
+stays up to date, an update for another reason (parameters, version)
+sends no tags, so AWS keeps them as they are, and `TagsSynced` is False.
+This also covers provisioned products whose Service Catalog tags still
+list tags removed from the stack earlier, e.g. by provider-aws.
+
+As AWS replaces all tags, an update also sends the tags matching
+`tagsIgnore` with their current values in Service Catalog, so that they
+stay.
+
+For example, with `tags: [team:a, owner:alice]` and
+`tagsIgnore: [cost-center]`, where Service Catalog and the stack have
+`team:a`, `owner:alice`, `cost-center:42` and `tag-set:H1`:
+
+| Change of the spec | Request's tags | New or changed tag for AWS | Tags afterwards (Service Catalog and stack) |
+|--------------------|----------------|----------------------------|---------------------------------------------|
+| none, only a parameter | `team:a, owner:alice, cost-center:42, tag-set:H1` | no | unchanged |
+| `team` changes to `b` | `team:b, owner:alice, cost-center:42, tag-set:H2` | yes | `team:b, owner:alice, cost-center:42, tag-set:H2` |
+| `owner` is removed | `team:a, cost-center:42, tag-set:H3` | yes (`tag-set`) | `team:a, cost-center:42, tag-set:H3` |
+
+The last two need tag updates to be allowed; without, the tags stay as
+they are and `TagsSynced` is False. The first works either way.
 
 ### AWS API calls
 
@@ -104,6 +160,7 @@ The calls of a reconcile, by step; Service Catalog calls unless noted:
 | Observe | CloudFormation `DescribeStacks` (free) | status `AVAILABLE`, the parameters equal those of the last request, and there is a `CloudformationStackARN` output | no: detects drift; reused by Update |
 | Observe | `DescribeRecord` of `lastRecordID` | status `UNDER_CHANGE` (Creating or Deleting condition) | no: records in progress aren't cached |
 | Create | `ProvisionProduct` | the provisioned product doesn't exist | |
+| Observe | `DescribeProvisioningParameters` | the tags differ: whether the product allows tag updates | per product and launch path, 1 hour |
 | Update | `DescribeProvisioningParameters` | the version changes and the stack has parameters the spec doesn't set | no |
 | Update | `ListLaunchPaths` | as above, without `pathID`/`pathName`, and the last provisioning request was for another product | no |
 | Update | `UpdateProvisionedProduct` | the provisioned product isn't up to date | |
@@ -134,20 +191,18 @@ restarts.
   later (product cache).
 - A provisioning artifact name must be listed by `DescribeProduct`.
 - Tags:
-  - Changing tags requires a `RESOURCE_UPDATE` constraint with
-    `TagUpdatesOnProvisionedProduct: ALLOWED`; otherwise AWS rejects the
-    update with `Tag updates not permitted`. The resource is then
-    `Synced=False` and retries until the spec changes or the tag is in
-    `tagsIgnore`.
-  - Tags are sent with every update, also when only parameters or the
-    version change. Without the constraint, an update with `tags: []` is
-    accepted, but removes the user tags from the CloudFormation stack and
-    its resources while Service Catalog still lists them. Don't set
-    `tags: []`; omit `tags` to leave them unchanged. Whether a shorter list
-    behaves the same (e.g. with `tagsIgnore` matching only some tags) isn't
-    known yet.
-  - Drift is compared with Service Catalog's tags of the last record, which
-    can differ from the stack's tags (see above).
+  - Changing tags, including removing them, requires a `RESOURCE_UPDATE`
+    constraint with `TagUpdatesOnProvisionedProduct: ALLOWED`; otherwise
+    the tags aren't updated (`TagsSynced=False`). If the controller can't
+    read the setting (e.g. without permission for
+    `DescribeProvisioningParameters`), it sends the tags and AWS rejects
+    the update with `Tag updates not permitted`, also the parameter or
+    version changes in it: `Synced=False` until the spec changes or the
+    tag is in `tagsIgnore`.
+  - The tag-set tag is also on the stack and its resources, and counts
+    against their tag limits.
+  - Changes made directly to the stack or its resources aren't detected:
+    tags are compared with Service Catalog's tags.
   - Tags in `tagsIgnore` are still sent on create.
 - `pathID`/`pathName`, `notificationARNs` and `provisioningPreferences`
   aren't compared: AWS doesn't return them.
@@ -166,4 +221,4 @@ restarts.
 
 | Date | PR | Change |
 |------|--------|--------|
-| 2026-12-17 | | Added: generated from scratch, with hand-written drift detection against the CloudFormation stack, `UsePreviousValue` for unset parameters, resolution of product and version names, and caching of Service Catalog reads |
+| 2026-12-17 | | Added: generated from scratch, with hand-written drift detection against the CloudFormation stack, `UsePreviousValue` for unset parameters, resolution of product and version names, exact tags with a tag-set tag, and caching of Service Catalog reads |

@@ -34,6 +34,7 @@ import (
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	svcapitypes "github.com/swisscom/crossplane-provider-aws-v2/apis/servicecatalog/v1alpha1"
@@ -308,7 +309,23 @@ func TestObserve(t *testing.T) {
 		},
 		"TagsUpToDate": {
 			cr:   provisionedProduct(withLastParams("Size", "small"), withTags("team", "a")),
+			mock: mock(detail(), recordWithTags("team", "a", tagSetKey, "old", "aws:cloudformation:stack-name", "s"), "Size", "small"),
+			want: want{
+				obs: upToDate, reason: xpv2.ReasonAvailable, lastParams: params("Size", "small"),
+				calls: []string{opDescribePP, opDescribeRecord, opGetOutputs, opDescribeStacks},
+			},
+		},
+		"TagOnlyInAWSDiffers": {
+			cr:   provisionedProduct(withLastParams("Size", "small"), withTags("team", "a")),
 			mock: mock(detail(), recordWithTags("team", "a", "other", "x"), "Size", "small"),
+			want: want{
+				obs: differ("tags"), reason: xpv2.ReasonAvailable, lastParams: params("Size", "small"),
+				calls: []string{opDescribePP, opDescribeRecord, opGetOutputs, opDescribeStacks},
+			},
+		},
+		"MissingTagSetUpToDate": {
+			cr:   provisionedProduct(withLastParams("Size", "small"), withTags("team", "a")),
+			mock: mock(detail(), recordWithTags("team", "a"), "Size", "small"),
 			want: want{
 				obs: upToDate, reason: xpv2.ReasonAvailable, lastParams: params("Size", "small"),
 				calls: []string{opDescribePP, opDescribeRecord, opGetOutputs, opDescribeStacks},
@@ -724,27 +741,69 @@ func TestUpdateLaunchPath(t *testing.T) {
 	}
 }
 
-func TestUpdateTagsIgnore(t *testing.T) {
+func TestUpdateTags(t *testing.T) {
+	tag := func(k, v string) svcsdktypes.Tag { return svcsdktypes.Tag{Key: aws.String(k), Value: aws.String(v)} }
+	set := func(kv ...string) string {
+		m := map[string]string{}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		return tagSetHash(m)
+	}
 	cases := map[string]struct {
-		cr   *svcapitypes.ProvisionedProduct
-		want []svcsdktypes.Tag
+		cr       *svcapitypes.ProvisionedProduct
+		observed *svcsdktypes.RecordDetail
+		want     []svcsdktypes.Tag
 	}{
-		"NoRules": {
-			cr:   provisionedProduct(withTags("team", "a", "created-by", "me")),
-			want: []svcsdktypes.Tag{{Key: aws.String("team"), Value: aws.String("a")}, {Key: aws.String("created-by"), Value: aws.String("me")}},
+		// Without the tag-set tag and with unchanged tags, AWS sees no tag
+		// change, so that parameter updates work without the constraint.
+		"UnchangedWithoutTagSet": {
+			cr:       provisionedProduct(withTags("team", "a")),
+			observed: recordWithTags("team", "a", "aws:cloudformation:stack-name", "s"),
+			want:     []svcsdktypes.Tag{tag("team", "a")},
 		},
-		"IgnoredRemoved": {
-			cr:   provisionedProduct(withTags("team", "a", "created-by", "me", "mdp:x", "1"), withTagsIgnore("created-by", "mdp:*")),
-			want: []svcsdktypes.Tag{{Key: aws.String("team"), Value: aws.String("a")}},
+		"UnchangedWithTagSet": {
+			cr:       provisionedProduct(withTags("team", "a")),
+			observed: recordWithTags("team", "a", tagSetKey, set("team", "a")),
+			want:     []svcsdktypes.Tag{tag(tagSetKey, set("team", "a")), tag("team", "a")},
 		},
-		"AllIgnoredKeepsTags": {
-			cr: provisionedProduct(withTags("created-by", "me"), withTagsIgnore("created-by")),
+		"Removed": {
+			cr:       provisionedProduct(withTags("team", "a")),
+			observed: recordWithTags("team", "a", "owner", "x", tagSetKey, "old"),
+			want:     []svcsdktypes.Tag{tag(tagSetKey, set("team", "a")), tag("team", "a")},
+		},
+		"IgnoredKeepTheirValues": {
+			cr:       provisionedProduct(withTags("team", "a", "created-by", "me"), withTagsIgnore("created-by", "mdp:*")),
+			observed: recordWithTags("team", "a", "created-by", "other", "mdp:x", "1", "owner", "y"),
+			want:     []svcsdktypes.Tag{tag(tagSetKey, set("team", "a")), tag("created-by", "other"), tag("mdp:x", "1"), tag("team", "a")},
+		},
+		"EmptyListRemovesAll": {
+			cr:       provisionedProduct(withTags()),
+			observed: recordWithTags("team", "a"),
+			want:     []svcsdktypes.Tag{tag(tagSetKey, set())},
+		},
+		"EmptyListUnchanged": {
+			cr:       provisionedProduct(withTags()),
+			observed: recordWithTags(),
+		},
+		"AllIgnored": {
+			cr:       provisionedProduct(withTags("created-by", "me"), withTagsIgnore("created-by")),
+			observed: recordWithTags(),
+		},
+		"NotManaged": {
+			cr:       provisionedProduct(),
+			observed: recordWithTags("team", "a"),
 		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			m := mock(nil, nil)
-			if _, err := m.external().Update(context.Background(), tc.cr); err != nil {
+			withLastParams("Size", "small")(tc.cr)
+			m := mock(detail(), tc.observed, "Size", "small")
+			e := m.external()
+			if _, err := e.Observe(context.Background(), tc.cr); err != nil {
+				t.Fatalf("Observe(...): %v", err)
+			}
+			if _, err := e.Update(context.Background(), tc.cr); err != nil {
 				t.Fatalf("Update(...): %v", err)
 			}
 			in := m.sc.Calls["UpdateProvisionedProduct"][0].(*svcsdk.UpdateProvisionedProductInput) //nolint:forcetypeassert // recorded by the mock
@@ -755,6 +814,23 @@ func TestUpdateTagsIgnore(t *testing.T) {
 				t.Error("Tags is an empty list, want nil")
 			}
 		})
+	}
+}
+
+func TestCreateTagSet(t *testing.T) {
+	m := mock(nil, nil)
+	cr := provisionedProduct(withTags("team", "a", "created-by", "me", tagSetKey, "mine"), withTagsIgnore("created-by"))
+	if _, err := m.external().Create(context.Background(), cr); err != nil {
+		t.Fatalf("Create(...): %v", err)
+	}
+	in := m.sc.Calls["ProvisionProduct"][0].(*svcsdk.ProvisionProductInput) //nolint:forcetypeassert // recorded by the mock
+	want := []svcsdktypes.Tag{
+		{Key: aws.String("team"), Value: aws.String("a")},
+		{Key: aws.String("created-by"), Value: aws.String("me")},
+		{Key: aws.String(tagSetKey), Value: aws.String(tagSetHash(map[string]string{"team": "a"}))},
+	}
+	if diff := cmp.Diff(want, in.Tags, cmpopts.IgnoreUnexported(svcsdktypes.Tag{})); diff != "" {
+		t.Errorf("Tags: -want, +got:\n%s", diff)
 	}
 }
 
@@ -817,5 +893,56 @@ func TestObserveKeepsStatusOnError(t *testing.T) {
 	got := cr.Status.AtProvider.CustomProvisionedProductObservation
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("status.atProvider after a failed Observe: -want, +got:\n%s", diff)
+	}
+}
+
+func usage(tagUpdates string) func(context.Context, *svcsdk.DescribeProvisioningParametersInput) (*svcsdk.DescribeProvisioningParametersOutput, error) {
+	return func(context.Context, *svcsdk.DescribeProvisioningParametersInput) (*svcsdk.DescribeProvisioningParametersOutput, error) {
+		return &svcsdk.DescribeProvisioningParametersOutput{UsageInstructions: []svcsdktypes.UsageInstruction{
+			{Type: aws.String("launchAsRole"), Value: aws.String("arn:aws:iam::123456789012:role/launch")},
+			{Type: aws.String(usageTagUpdates), Value: aws.String(tagUpdates)},
+		}}, nil
+	}
+}
+
+func TestTagUpdatesNotAllowed(t *testing.T) {
+	cases := map[string]struct {
+		tagUpdates string
+		upToDate   bool
+		want       corev1.ConditionStatus
+		wantTags   bool
+	}{
+		"NotAllowed": {tagUpdates: "NOT_ALLOWED", upToDate: true, want: corev1.ConditionFalse},
+		"Allowed":    {tagUpdates: "ALLOWED", want: corev1.ConditionTrue, wantTags: true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			// Service Catalog still lists a tag that the spec removed.
+			cr := provisionedProduct(withLastParams("Size", "small"), withTags("team", "a"))
+			m := mock(detail(), recordWithTags("team", "a", "old", "x"), "Size", "small")
+			m.sc.MockDescribeProvisioningParameters = usage(tc.tagUpdates)
+			e := m.external()
+			obs, err := e.Observe(context.Background(), cr)
+			if err != nil {
+				t.Fatalf("Observe(...): %v", err)
+			}
+			if obs.ResourceUpToDate != tc.upToDate {
+				t.Errorf("Observe(...): up to date %t, want %t (%s)", obs.ResourceUpToDate, tc.upToDate, obs.Diff)
+			}
+			if got := cr.GetCondition(conditionTagsSynced).Status; got != tc.want {
+				t.Errorf("TagsSynced = %s, want %s", got, tc.want)
+			}
+
+			// An update for another reason doesn't send the tags if AWS
+			// would reject them.
+			cr.Spec.ForProvider.ProvisioningParameters = params("Size", "large")
+			if _, err := e.Update(context.Background(), cr); err != nil {
+				t.Fatalf("Update(...): %v", err)
+			}
+			in := m.sc.Calls["UpdateProvisionedProduct"][0].(*svcsdk.UpdateProvisionedProductInput) //nolint:forcetypeassert // recorded by the mock
+			if got := in.Tags != nil; got != tc.wantTags {
+				t.Errorf("UpdateProvisionedProduct has tags: %t, want %t", got, tc.wantTags)
+			}
+		})
 	}
 }

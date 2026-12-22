@@ -26,8 +26,8 @@ spec:
         value: example
       - key: created-by
         value: example-user
-    # Tags that are neither compared nor sent on update: an exact key or a
-    # prefix with a trailing *.
+    # Tags that are neither compared nor changed (an update keeps their
+    # current values): an exact key or a prefix with a trailing *.
     tagsIgnore:
       - key: created-by
       - key: "mdp:*"

@@ -14,8 +14,11 @@ migration notes here
 
 - servicecatalog: `ProvisionedProduct`, with drift detection of the product,
   version, provisioning parameters (read from the CloudFormation stack) and
-  tags, `tagsIgnore` for tags that must not be updated, and the outputs in
-  the status. Parameters not set in the spec keep their value on update.
+  tags, and the outputs in the status. Tags are managed exactly, removals
+  included, with an added `aws2.crossplane.io/tag-set` tag;
+  `tagsIgnore` lists tags that are neither compared nor changed. If a
+  product doesn't allow tag updates, tags aren't updated and the
+  `TagsSynced` condition is False. Parameters not set in the spec keep their value on update.
   Service Catalog responses that rarely change are cached to reduce paid
   API calls.
   Example:

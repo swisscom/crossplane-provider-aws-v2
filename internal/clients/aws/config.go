@@ -20,6 +20,7 @@ package aws
 import (
 	"context"
 	"os"
+	"slices"
 	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -28,6 +29,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	ststypes "github.com/aws/aws-sdk-go-v2/service/sts/types"
+	"github.com/aws/smithy-go/middleware"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/errors"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
@@ -94,7 +96,21 @@ func GetConfig(ctx context.Context, kube client.Client, t Tracker, mg resource.M
 	if ref.Kind == v1alpha1.ProviderConfigKind {
 		ns = mg.GetNamespace()
 	}
-	return NewConfig(ctx, kube, spec, ns, region)
+	cfg, err := NewConfig(ctx, kube, spec, ns, region)
+	if err != nil {
+		return aws.Config{}, err
+	}
+	if count := managedResourceMetrics.connected(kube, mg); count != nil {
+		cfg.APIOptions = appendAPIOption(cfg.APIOptions, count)
+	}
+	return cfg, nil
+}
+
+// appendAPIOption appends to a copy of opts: configs can share the array of
+// their APIOptions (aws.Config.Copy is shallow), and concurrent reconciles
+// must not append to the same one.
+func appendAPIOption(opts []func(*middleware.Stack) error, o func(*middleware.Stack) error) []func(*middleware.Stack) error {
+	return append(slices.Clip(opts), o)
 }
 
 // GetProviderConfigSpec returns the spec of the referenced ProviderConfig or
@@ -137,7 +153,6 @@ func NewConfig(ctx context.Context, kube client.Client, spec *v1alpha1.ProviderC
 	if err != nil {
 		return aws.Config{}, err
 	}
-
 	if spec.AssumeRole != nil {
 		cfg.Credentials = aws.NewCredentialsCache(stscreds.NewAssumeRoleProvider(sts.NewFromConfig(cfg), spec.AssumeRole.RoleARN, assumeRoleOptions(spec.AssumeRole)))
 	}
@@ -165,6 +180,7 @@ func secretConfig(ctx context.Context, kube client.Client, ref *xpv2.SecretKeySe
 	return config.LoadDefaultConfig(ctx,
 		config.WithRegion(region),
 		config.WithCredentialsProvider(credentials.StaticCredentialsProvider{Value: creds}),
+		withRecordRequests,
 	)
 }
 
@@ -206,6 +222,13 @@ func assumeRoleOptions(o *v1alpha1.AssumeRoleOptions) func(*stscreds.AssumeRoleO
 	}
 }
 
+// withRecordRequests counts the requests of every client built from the
+// config in provider_aws_api_calls_total. The SDK applies APIOptions before
+// it resolves credentials, so this includes the STS requests of the
+// default credential chain (IRSA) and of the web identity and assume role
+// providers, which are built from the config.
+var withRecordRequests = config.WithAPIOptions([]func(*middleware.Stack) error{recordRequests})
+
 var (
 	defaultMu  sync.Mutex
 	defaultCfg *aws.Config
@@ -217,7 +240,7 @@ func defaultConfig(ctx context.Context, region string) (aws.Config, error) {
 	defaultMu.Lock()
 	defer defaultMu.Unlock()
 	if defaultCfg == nil {
-		cfg, err := config.LoadDefaultConfig(ctx)
+		cfg, err := config.LoadDefaultConfig(ctx, withRecordRequests)
 		if err != nil {
 			return aws.Config{}, errors.Wrap(err, errLoadDefault)
 		}

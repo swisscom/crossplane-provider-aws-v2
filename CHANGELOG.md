@@ -12,6 +12,12 @@ migration notes here
 
 ### Added
 
+- Prometheus metrics of the AWS API requests:
+  `provider_aws_api_calls_total` by service, operation and result, and,
+  for the kinds listed in `--managed-resource-metrics` (off by default),
+  `provider_aws_managed_resource_api_calls_total` and
+  `provider_aws_managed_resource_reconciles_total` per managed resource
+  ([docs/components/metrics.md](docs/components/metrics.md)).
 - kms: `Key` (key policy, enabled state, automatic rotation, tags;
   deletion schedules the key for deletion after `pendingWindowInDays`, and
   a deletion scheduled outside Crossplane is cancelled), `Alias` and

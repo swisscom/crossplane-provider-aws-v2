@@ -23,6 +23,7 @@ deliberate.
 | [0014](0014-generated-fake-sdk-clients.md) | Generated fake SDK clients for tests | Accepted |
 | [0015](0015-merge-commits-keep-history.md) | Merge pull requests with merge commits; keep focused commits | Accepted |
 | [0016](0016-service-catalog-tag-set-tag.md) | A tag-set tag lets ProvisionedProduct remove tags | Accepted |
+| [0017](0017-aws-api-call-metrics.md) | Count AWS API requests in an SDK middleware | Accepted |
 
 ## Writing an ADR
 

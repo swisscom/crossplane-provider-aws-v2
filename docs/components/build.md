@@ -60,4 +60,6 @@ the binary (`internal/version`) and the package file name. Release steps:
 `--poll` (1m) is the drift-check interval per resource, `--sync` (1h) the
 full resync, `--max-reconcile-rate` (10/s) the global rate. Management
 policies are on by default; change logs are opt-in
-(`--enable-changelogs`).
+(`--enable-changelogs`). `--managed-resource-metrics` enables the AWS API call
+metrics per managed resource for the listed kinds
+([metrics.md](metrics.md)).

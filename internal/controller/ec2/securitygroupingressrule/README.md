@@ -92,6 +92,6 @@ set the external name instead.
 | Date | PR | Change |
 |------|--------|--------|
 | 2026-11-04 | [#4](https://github.com/swisscom/crossplane-provider-aws-v2/pull/4) | Only the spec tags are applied; the `crossplane-*` tags are no longer added and are removed ([ADR 0012](../../../../docs/adr/0012-only-spec-tags.md)) |
-| 2026-10-20 | `a041c65` | `adoptExisting` |
-| 2026-10-20 | `fe24dbc` | A source type change is an error instead of a modify AWS rejects; prefix lists validated against AWS |
-| 2026-10-19 | `6f158be` | Generated from scratch |
+| 2026-10-20 | `9ea46e6` | `adoptExisting` |
+| 2026-10-20 | `1f3d039` | A source type change is an error instead of a modify AWS rejects; prefix lists validated against AWS |
+| 2026-10-19 | `897e08f` | Generated from scratch |

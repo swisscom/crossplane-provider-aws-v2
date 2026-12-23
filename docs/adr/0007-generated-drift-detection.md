@@ -26,5 +26,6 @@ be excluded in `generator-config.yaml` (`compare.ignore`, `is_ignored`).
 
 - New updatable AWS fields are detected without code changes.
 - Fields that can only be set at creation are not compared; changing them is
-  silently ignored until CEL immutability rules are added.
+  silently ignored unless a hook rejects the change (validation is done in
+  hooks, not with CEL, see [0009](0009-ec2-security-group-model.md)).
 - rds/DBInstance still uses its own hand-written comparison (to be migrated).

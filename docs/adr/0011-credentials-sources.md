@@ -6,7 +6,7 @@
 ## Context
 
 `ProviderConfig` (namespaced) and `ClusterProviderConfig` need a
-`credentials.source`. This was implemented at the scaffold (`9355732`) and
+`credentials.source`. This was implemented at the scaffold (`47b4c3d`) and
 released in 0.1.0, but not recorded.
 
 **provider-aws v1** uses crossplane-runtime's generic enum

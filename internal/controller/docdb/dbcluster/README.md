@@ -6,7 +6,7 @@ Instances of the cluster are separate `docdb/DBInstance` resources.
 ## Origin
 
 Imported from provider-aws `crossplane-contrib/provider-aws@ad8ac93` (clean;
-`apis/docdb/import.yaml`), ported by hand in `2362ae0`.
+`apis/docdb/import.yaml`), ported by hand in `8bfa8ec`.
 
 ## Behavior
 
@@ -80,7 +80,7 @@ Imported from provider-aws `crossplane-contrib/provider-aws@ad8ac93` (clean;
 |------|--------|--------|
 | 2026-11-04 | [#4](https://github.com/swisscom/crossplane-provider-aws-v2/pull/4) | Create no longer copies the AWS response into `spec.forProvider` (status only) |
 | 2026-11-04 | [#4](https://github.com/swisscom/crossplane-provider-aws-v2/pull/4) | Tags starting with `aws:` are ignored instead of being removed ([ADR 0012](../../../../docs/adr/0012-only-spec-tags.md)) |
-| 2026-10-15 | `0bc1dd7` | References to DBSubnetGroup and DBClusterParameterGroup |
-| 2026-10-09 | `b74da45` | Compare all updatable fields; restore without CreateDBCluster; password change applied before it is published |
-| 2026-10-09 | `11ef368` | `serverlessV2ScalingConfiguration` supported (float fields allowed) |
-| 2026-10-09 | `c501153` | Imported from provider-aws and ported to runtime v2, SDK v2, namespaced secrets |
+| 2026-10-15 | `f37b988` | References to DBSubnetGroup and DBClusterParameterGroup |
+| 2026-10-09 | `7be07f2` | Compare all updatable fields; restore without CreateDBCluster; password change applied before it is published |
+| 2026-10-09 | `039a9dd` | `serverlessV2ScalingConfiguration` supported (float fields allowed) |
+| 2026-10-09 | `8bfa8ec` | Imported from provider-aws and ported to runtime v2, SDK v2, namespaced secrets |

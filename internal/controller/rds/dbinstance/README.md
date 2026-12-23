@@ -7,7 +7,7 @@ standalone, read replica, restored, or a member of an Aurora cluster.
 
 Imported from provider-aws (`crossplane-contrib/provider-aws`, revision not
 recorded; the importer records revisions since docdb), ported by hand in
-`75acc8b`.
+`8ed3d9c`.
 
 ## Behavior
 
@@ -59,7 +59,7 @@ replica, restore.
 | Date | PR | Change |
 |------|--------|--------|
 | 2026-11-04 | [#4](https://github.com/swisscom/crossplane-provider-aws-v2/pull/4) | Create no longer copies the AWS response into `spec.forProvider` (status only) |
-| 2026-10-19 | `bea5e9f` | Fix update loop with `monitoringInterval: 0` (monitoring off) |
-| 2026-10-07 | `9e2ab6c` | Drift detection for fields new in SDK v2 (database insights, network type, …); additional storage volumes; managed password toggling |
-| 2026-10-06 | `344c433` | Comprehensive examples |
-| 2026-10-05 | `e43afb1` | Imported from provider-aws and ported to runtime v2, SDK v2, namespaced secrets |
+| 2026-10-19 | `c1d4c40` | Fix update loop with `monitoringInterval: 0` (monitoring off) |
+| 2026-10-07 | `7982d67` | Drift detection for fields new in SDK v2 (database insights, network type, …); additional storage volumes; managed password toggling |
+| 2026-10-06 | `4419c97` | Comprehensive examples |
+| 2026-10-05 | `8ed3d9c` | Imported from provider-aws and ported to runtime v2, SDK v2, namespaced secrets |

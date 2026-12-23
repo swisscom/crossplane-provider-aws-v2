@@ -31,7 +31,11 @@ and `apis/rds/generator-config.yaml` as an example. Typically:
 Look at the AWS API model of the service to choose Create/Read/Update/Delete
 operations; ACK infers them from operation names (`Create<Kind>`, `Describe<Kind>s`, ...).
 Other names need `operations:` (cloudwatchlogs `PutResourcePolicy` is both
-`Create` and `Update`; see `apis/cloudwatchlogs/generator-config.yaml`).
+`Create` and `Update`; servicecatalog `ProvisionProduct`,
+`DescribeProvisionedProduct`, `UpdateProvisionedProduct` and
+`TerminateProvisionedProduct` of `ProvisionedProduct`). `--list-kinds`
+doesn't show such kinds until `operations:` maps them: if the resource you
+want is missing, look for its operations in the model.
 
 ## 2. Generate
 
@@ -42,8 +46,26 @@ go build ./...
 ```
 
 Generated: `apis/<svc>/v1alpha1/zz_*.go`, `internal/controller/<svc>/<kind>/zz_*.go`,
-`package/crds/<svc>.aws2.crossplane.io_*.yaml`, and the service registries
+`package/crds/<svc>.aws2.crossplane.io_*.yaml`, the fake SDK client for tests
+`internal/clients/<svc>/fake/zz_fake.go`, and the service registries
 `apis/zz_services.go`, `internal/controller/zz_services.go`.
+
+`make services` may also upgrade the core `aws-sdk-go-v2` modules in
+`go.mod` (see `docs/components/aws-sdk.md`); keep that in the same change.
+
+Fix every warning `make services` prints
+(`docs/components/code-generator.md#warnings`). Then review the generated
+code before writing hooks; a config that compiles can still generate the
+wrong thing:
+
+- `Generate<Kind>` in `zz_conversions.go` must fill `status.atProvider`. If
+  it's empty, the read output has no resource shape (several members; ignore
+  the others) or `fields.<F>` keys aren't AWS member names.
+- `<Kind>Observation` must contain only what you want: members of the
+  create, update and delete outputs become status fields too (ignore them,
+  e.g. `ProvisionProductOutput.RecordDetail`).
+- JSON names ending in `_` (`type_`, from Go keywords): rename the field
+  (`renames.operations.<Op>.output_fields`).
 
 ## 3. Customize (only if needed)
 

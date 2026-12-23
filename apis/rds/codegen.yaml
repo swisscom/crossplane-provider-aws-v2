@@ -9,3 +9,6 @@ clientOperations:
   - RestoreDBInstanceFromDBSnapshot
   - RestoreDBInstanceFromS3
   - RestoreDBInstanceToPointInTime
+# The fake client is hand-written (internal/clients/rds/fake), in the style
+# of provider-aws, which the imported tests use.
+fake: false

@@ -17,6 +17,23 @@ migration notes here
   a deletion scheduled outside Crossplane is cancelled), `Alias` and
   `Grant`, both referencing a `Key` in the same namespace. Examples:
   `examples/kms/`.
+- servicecatalog: `ProvisionedProduct`, with drift detection of the product,
+  version, provisioning parameters (read from the CloudFormation stack) and
+  tags, and the outputs in the status. Tags are managed exactly, removals
+  included, with an added `aws2.crossplane.io/tag-set` tag;
+  `tagsIgnore` lists tags that are neither compared nor changed. If a
+  product doesn't allow tag updates, tags aren't updated and the
+  `TagsSynced` condition is False. Parameters not set in the spec keep
+  their value on update.
+  Service Catalog responses that rarely change are cached to reduce paid
+  API calls.
+  Example:
+  `examples/servicecatalog/provisionedproduct.yaml`.
+
+## [0.2.0] - 2026-11-09
+
+### Added
+
 - opensearch: `Domain`, including its access policy (`accessPolicies`, also
   as multi-line JSON), tags, engine upgrades and the master user password
   from a Secret. Example:
@@ -66,4 +83,5 @@ First release (proof of concept). Details per kind are in its README.
 - Code generator and importer to add kinds from AWS API models or from
   crossplane-contrib/provider-aws.
 
+[0.2.0]: https://github.com/swisscom/crossplane-provider-aws-v2/releases/tag/v0.2.0
 [0.1.0]: https://github.com/swisscom/crossplane-provider-aws-v2/releases/tag/v0.1.0

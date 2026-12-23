@@ -1,0 +1,111 @@
+# ACK generator config of servicecatalog, see docs/components/ack-code-generator.md.
+# List all kinds with `cd codegen && go run ./cmd/generate --service servicecatalog --list-kinds`.
+operations:
+    ProvisionProduct:
+        resource_name: ProvisionedProduct
+        operation_type: Create
+    DescribeProvisionedProduct:
+        resource_name: ProvisionedProduct
+        operation_type: ReadOne
+    UpdateProvisionedProduct:
+        resource_name: ProvisionedProduct
+        operation_type: Update
+    TerminateProvisionedProduct:
+        resource_name: ProvisionedProduct
+        operation_type: Delete
+ignore:
+    resource_names:
+        - Constraint
+        - Portfolio
+        - PortfolioShare
+        - Product
+        - ProvisionedProductPlan
+        - ProvisioningArtifact
+        - ServiceAction
+        - TagOption
+    field_paths:
+        # the provisioned product name is the external name
+        - ProvisionProductInput.ProvisionedProductName
+        - DescribeProvisionedProductInput.Name
+        - DescribeProvisionedProductInput.Id
+        - UpdateProvisionedProductInput.ProvisionedProductName
+        - UpdateProvisionedProductInput.ProvisionedProductId
+        - TerminateProvisionedProductInput.ProvisionedProductName
+        - TerminateProvisionedProductInput.ProvisionedProductId
+        # idempotency tokens are set by the controller
+        - ProvisionProductInput.ProvisionToken
+        - UpdateProvisionedProductInput.UpdateToken
+        - TerminateProvisionedProductInput.TerminateToken
+        # the provisioned product detail is the only member of the read output,
+        # so that it is the resource shape that fills status.atProvider
+        - DescribeProvisionedProductOutput.CloudWatchDashboards
+        # records of create, update and terminate are observed with DescribeRecord
+        - ProvisionProductOutput.RecordDetail
+        - UpdateProvisionedProductOutput.RecordDetail
+        - TerminateProvisionedProductOutput.RecordDetail
+        # spec.provisioningParameters and spec.provisioningPreferences have the
+        # shapes of the create input
+        - UpdateProvisioningParameter.UsePreviousValue
+        - UpdateProvisioningPreferences.StackSetOperationType
+resources:
+    ProvisionedProduct:
+        fields:
+            Arn:
+                is_read_only: true
+                from:
+                    operation: DescribeProvisionedProduct
+                    path: ProvisionedProductDetail.Arn
+            CreatedTime:
+                is_read_only: true
+                from:
+                    operation: DescribeProvisionedProduct
+                    path: ProvisionedProductDetail.CreatedTime
+            Id:
+                is_read_only: true
+                from:
+                    operation: DescribeProvisionedProduct
+                    path: ProvisionedProductDetail.Id
+            LastProvisioningRecordId:
+                is_read_only: true
+                from:
+                    operation: DescribeProvisionedProduct
+                    path: ProvisionedProductDetail.LastProvisioningRecordId
+            LastRecordId:
+                is_read_only: true
+                from:
+                    operation: DescribeProvisionedProduct
+                    path: ProvisionedProductDetail.LastRecordId
+            LastSuccessfulProvisioningRecordId:
+                is_read_only: true
+                from:
+                    operation: DescribeProvisionedProduct
+                    path: ProvisionedProductDetail.LastSuccessfulProvisioningRecordId
+            LaunchRoleArn:
+                is_read_only: true
+                from:
+                    operation: DescribeProvisionedProduct
+                    path: ProvisionedProductDetail.LaunchRoleArn
+            Status:
+                is_read_only: true
+                from:
+                    operation: DescribeProvisionedProduct
+                    path: ProvisionedProductDetail.Status
+            StatusMessage:
+                is_read_only: true
+                from:
+                    operation: DescribeProvisionedProduct
+                    path: ProvisionedProductDetail.StatusMessage
+            ProvisionedProductType:
+                is_read_only: true
+                from:
+                    operation: DescribeProvisionedProduct
+                    path: ProvisionedProductDetail.Type
+        renames:
+            operations:
+                DescribeProvisionedProduct:
+                    output_fields:
+                        Type: ProvisionedProductType
+        exceptions:
+            errors:
+                404:
+                    code: ResourceNotFoundException

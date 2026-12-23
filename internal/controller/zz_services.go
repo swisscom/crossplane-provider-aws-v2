@@ -28,6 +28,7 @@ import (
 	"github.com/swisscom/crossplane-provider-aws-v2/internal/controller/kms"
 	"github.com/swisscom/crossplane-provider-aws-v2/internal/controller/opensearch"
 	"github.com/swisscom/crossplane-provider-aws-v2/internal/controller/rds"
+	"github.com/swisscom/crossplane-provider-aws-v2/internal/controller/servicecatalog"
 )
 
 // serviceSetups are the SetupGated functions of all services.
@@ -38,4 +39,5 @@ var serviceSetups = []func(ctrl.Manager, controller.Options) error{
 	kms.SetupGated,
 	opensearch.SetupGated,
 	rds.SetupGated,
+	servicecatalog.SetupGated,
 }

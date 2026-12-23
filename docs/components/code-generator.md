@@ -28,6 +28,7 @@ flowchart LR
     g --> c["apis/&lt;svc&gt;/v1alpha1/custom_types.go<br/>(only if missing)"]
     g --> k["internal/controller/&lt;svc&gt;/&lt;kind&gt;/<br/>zz_controller.go, zz_conversions.go"]
     g --> s["internal/controller/&lt;svc&gt;/zz_setup.go"]
+    g --> f["internal/clients/&lt;svc&gt;/fake/zz_fake.go<br/>(unless fake: false)"]
     g --> r["apis/zz_services.go<br/>internal/controller/zz_services.go"]
 ```
 
@@ -39,6 +40,7 @@ flowchart LR
 | `controller/controller.go.tpl` | `Setup`/`SetupGated`, `Client` interface, connector, `external` with hooks |
 | `controller/conversions.go.tpl` | `Generate<Op>Input`, `Generate<Kind>`, `DiffUpdatableParameters`, `IsNotFound` |
 | `controller/setup.go.tpl` | `SetupGated` of the service |
+| `fake/fake.go.tpl` | `MockClient` for tests: implements the `Client` interfaces of all kinds of the service |
 
 `apis/<svc>/codegen.yaml` holds what ACK's config can't express:
 
@@ -47,7 +49,16 @@ clientOperations:          # extra SDK operations in the Client interface
   DBCluster:
     - RestoreDBClusterFromSnapshot
     - ListTagsForResource
+fake: false                # don't generate internal/clients/<svc>/fake/zz_fake.go
 ```
+
+The generated fake has a `Mock<Op>` function field per operation of the
+`Client` interfaces (unset: empty output) and records every input in
+`Calls[<operation>]`. rds and docdb set `fake: false`: their fakes were
+ported from provider-aws in another style, which the imported tests use;
+kms sets it as its tests check the order of the calls (`Ops`).
+Mocks of other services' clients (servicecatalog `MockCloudFormationClient`)
+are hand-written next to the generated file.
 
 ## The generated controller
 
@@ -100,6 +111,14 @@ Create, Update and Delete follow the same pattern
 skip the delete call (e.g. already deleting). Like Observe, Create copies
 only `status.atProvider` from the response, never the spec: the spec stays
 what the user wrote.
+
+**Status set in Create is not saved.** After a successful `Create`, the
+managed reconciler saves the critical annotations with a full object update,
+which replaces the in-memory object, status included, with the server's
+copy. Anything set in `Create`/`postCreate` is lost; set it in `postObserve`
+of the next reconcile instead (servicecatalog `ProvisionedProduct` records
+`lastProvisioningParameters` there). Status set in `Update`/`postUpdate` is
+saved.
 
 ### Hook defaults
 
@@ -211,6 +230,20 @@ Hand-written code that needs generated methods (e.g.
 `var _ resource.Managed = (*DBCluster)(nil)`) compiles only after
 `make generate`.
 
+## Warnings
+
+`make services` prints warnings for generator configs that compile but
+generate code that silently does nothing (`Warnings` in
+`codegen/internal/generator/warnings.go`):
+
+| Warning | Cause | Fix |
+|---------|-------|-----|
+| `Generate<Kind> sets no field from <Op>` | ACK finds no resource shape in the read output, e.g. a ReadOne output with several members; observe fills neither status nor the fields `DiffUpdatableParameters` compares | ignore the other output members in `ignore.field_paths` |
+| `fields.<F> is never set from <Op>.<path>` | ACK fills a field from the output member of the same name, so a key that differs from the AWS member name (`ID` for `Id`) creates the field but never sets it | use the member name as key, or `renames.operations.<Op>.output_fields` |
+
+They don't fail the run. `TestNoWarnings` generates every service of the
+repository and fails on any warning, so `make test` catches them.
+
 ## Commands
 
 ```sh
@@ -229,8 +262,9 @@ cd codegen && go run ./cmd/generate --registries-only --output ..   # after remo
   field), so the custom field is dead. Happens when a newer model adds a
   field that provider-aws had added by hand (docdb
   `DBInstance.CACertificateIdentifier`); remove the custom one.
-- Adding a `clientOperations` entry changes the `Client` interface: update
-  the fakes in `internal/clients/<svc>/fake`.
+- Adding a `clientOperations` entry changes the `Client` interface; the
+  generated fake follows, but the hand-written fakes of rds, docdb and kms
+  (`fake: false`) need the new operation by hand.
 - `ignore.resource_names` takes AWS model names (`Vpc`, `DhcpOptions`), not
   the kind names the generator derives (`VPC`, `DHCPOptions`). `--list-kinds`
   prints both for the kinds the config does not ignore.

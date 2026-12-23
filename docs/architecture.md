@@ -112,6 +112,7 @@ is hand-written and survives regeneration.
 | `internal/controller/<svc>/<kind>/setup.go` | hand-written hooks (imported or new) |
 | `internal/controller/<svc>/<kind>/README.md` | hand-written: origin, behavior, limits, history of the kind |
 | `internal/clients/<svc>`, `internal/utils/*` | hand-written helpers (mostly imported) |
+| `internal/clients/<svc>/fake/zz_fake.go` | code generator: fake SDK client for tests ([ADR 0014](adr/0014-generated-fake-sdk-clients.md)) |
 | `package/crds` | controller-gen |
 
 The order of the generation steps matters:

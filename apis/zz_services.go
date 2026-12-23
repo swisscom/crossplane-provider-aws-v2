@@ -25,6 +25,7 @@ import (
 	kmsv1alpha1 "github.com/swisscom/crossplane-provider-aws-v2/apis/kms/v1alpha1"
 	opensearchv1alpha1 "github.com/swisscom/crossplane-provider-aws-v2/apis/opensearch/v1alpha1"
 	rdsv1alpha1 "github.com/swisscom/crossplane-provider-aws-v2/apis/rds/v1alpha1"
+	servicecatalogv1alpha1 "github.com/swisscom/crossplane-provider-aws-v2/apis/servicecatalog/v1alpha1"
 )
 
 func init() {
@@ -35,5 +36,6 @@ func init() {
 		kmsv1alpha1.SchemeBuilder.AddToScheme,
 		opensearchv1alpha1.SchemeBuilder.AddToScheme,
 		rdsv1alpha1.SchemeBuilder.AddToScheme,
+		servicecatalogv1alpha1.SchemeBuilder.AddToScheme,
 	)
 }

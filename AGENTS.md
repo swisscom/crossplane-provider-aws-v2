@@ -34,6 +34,7 @@ is generated from scratch; the `Origin` section of its README says the same.
 | `internal/controller/<svc>/<kind>/README.md` | Kind documentation: origin, behavior, limitations, history |
 | `internal/clients/aws` | ProviderConfig → `aws.Config`, usage tracker, error helpers, connection secret keys |
 | `internal/clients/<svc>`, `internal/utils/*` | Hand-written helpers (mostly imported) |
+| `internal/clients/<svc>/fake/zz_fake.go` | Generated fake SDK client for tests (`fake: false` in `codegen.yaml` for rds, docdb, kms) |
 | `codegen/` | Separate Go module: generator (`cmd/generate`), importer (`cmd/import`), templates |
 | `package/crds` | Generated CRDs |
 | `build/` | Crossplane build submodule (`make submodules`) — don't edit |
@@ -79,7 +80,8 @@ compiles after `make generate`.
 - Errors: wrap with `crossplane-runtime/v2/pkg/errors`; AWS errors with
   `awsclient.Wrap`.
 - Tags: apply exactly the spec tags (never `resource.GetExternalTags`);
-  skip `aws:` keys with `awsclient.IsAWSTag` (ADR 0012).
+  skip `aws:` keys with `awsclient.IsAWSTag` (ADR 0012). Exception:
+  servicecatalog/ProvisionedProduct adds a tag-set tag (ADR 0016).
 - Files start with the Apache 2.0 license header (see `codegen/templates/boilerplate.go.tpl`).
 - Commit subjects are scoped: `docdb/dbcluster: …`, `codegen: …`, `importer: …`,
   `docs: …`; sign off with `git commit -s`.

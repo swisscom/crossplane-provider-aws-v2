@@ -74,9 +74,10 @@ generation:
   existing struct and ports the resolver (docdb `DBCluster` →
   `DBSubnetGroup`/`DBClusterParameterGroup`). Update the README of the old
   kind ("Differences from provider-aws") and its examples.
-- Extending a shared SDK fake (`internal/clients/<svc>/fake`): add the
+- Extending a hand-written SDK fake (rds, docdb: `fake: false`): add the
   `Mock<Op>` field, the `Called` slice and the method for every new
-  operation, or tests of the new kinds don't compile.
+  operation, or tests of the new kinds don't compile. Generated fakes
+  follow the `Client` interfaces on `make services`.
 - `aws.ToStringSlice(nil)` returns `[]string{}`; use
   `pointer.SlicePtrToValue` where a nil spec field must stay nil in the
   request (tests compare inputs).
@@ -89,9 +90,10 @@ generation:
   `cmpopts.IgnoreUnexported(types.T{})`.
 - gomock-based kube mocks from provider-aws are not ported; use the
   controller-runtime fake client or `crossplane-runtime/v2/pkg/test.MockClient`.
-- SDK fakes: implement the generated `Client` interface with `Mock<Op>`
-  function fields; unset mocks return empty outputs
-  (`internal/clients/rds/fake`).
+- SDK fakes: use the generated `fake.MockClient` of the service
+  (`internal/clients/<svc>/fake/zz_fake.go`). Ported tests that expect the
+  provider-aws style (rds, docdb) keep their hand-written fake with
+  `fake: false` in `codegen.yaml`.
 
 ## Generation order
 

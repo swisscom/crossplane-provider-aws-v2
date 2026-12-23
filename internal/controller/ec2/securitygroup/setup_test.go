@@ -72,7 +72,7 @@ func observed(f ...func(*svcsdktypes.SecurityGroup)) *svcsdk.DescribeSecurityGro
 	return &svcsdk.DescribeSecurityGroupsOutput{SecurityGroups: []svcsdktypes.SecurityGroup{g}}
 }
 
-func newTestExternal(m *fake.MockEC2Client) *adoptingExternal {
+func newTestExternal(m *fake.MockClient) *adoptingExternal {
 	return &adoptingExternal{external: newExternal(nil, m, []option{setupExternal}), record: event.NewNopRecorder()}
 }
 
@@ -84,24 +84,24 @@ func TestObserve(t *testing.T) {
 	}
 	cases := map[string]struct {
 		cr   *svcapitypes.SecurityGroup
-		mock *fake.MockEC2Client
+		mock *fake.MockClient
 		want want
 	}{
 		"NoExternalName": {
 			cr:   group(),
-			mock: &fake.MockEC2Client{},
+			mock: &fake.MockClient{},
 			want: want{},
 		},
 		"NotFound": {
 			cr: group(withExternalName(testID)),
-			mock: &fake.MockEC2Client{MockDescribeSecurityGroups: func(context.Context, *svcsdk.DescribeSecurityGroupsInput) (*svcsdk.DescribeSecurityGroupsOutput, error) {
+			mock: &fake.MockClient{MockDescribeSecurityGroups: func(context.Context, *svcsdk.DescribeSecurityGroupsInput) (*svcsdk.DescribeSecurityGroupsOutput, error) {
 				return nil, apiErr("InvalidGroup.NotFound")
 			}},
 			want: want{externalName: testID},
 		},
 		"LateInitAndTagsDiffer": {
 			cr: group(withExternalName(testID)),
-			mock: &fake.MockEC2Client{MockDescribeSecurityGroups: func(_ context.Context, in *svcsdk.DescribeSecurityGroupsInput) (*svcsdk.DescribeSecurityGroupsOutput, error) {
+			mock: &fake.MockClient{MockDescribeSecurityGroups: func(_ context.Context, in *svcsdk.DescribeSecurityGroupsInput) (*svcsdk.DescribeSecurityGroupsOutput, error) {
 				if len(in.GroupIds) != 1 || in.GroupIds[0] != testID {
 					t.Errorf("GroupIds = %v", in.GroupIds)
 				}
@@ -117,7 +117,7 @@ func TestObserve(t *testing.T) {
 				cr.Spec.ForProvider.GroupName = aws.String(testName)
 				cr.Spec.ForProvider.VPCID = aws.String(testVPC)
 			}),
-			mock: &fake.MockEC2Client{MockDescribeSecurityGroups: func(context.Context, *svcsdk.DescribeSecurityGroupsInput) (*svcsdk.DescribeSecurityGroupsOutput, error) {
+			mock: &fake.MockClient{MockDescribeSecurityGroups: func(context.Context, *svcsdk.DescribeSecurityGroupsInput) (*svcsdk.DescribeSecurityGroupsOutput, error) {
 				return observed(func(g *svcsdktypes.SecurityGroup) {
 					g.Tags = []svcsdktypes.Tag{{Key: aws.String("aws:cloudformation:stack-name"), Value: aws.String("x")}}
 				}), nil
@@ -126,7 +126,7 @@ func TestObserve(t *testing.T) {
 		},
 		"DescriptionImmutable": {
 			cr: group(withExternalName(testID), func(cr *svcapitypes.SecurityGroup) { cr.Spec.ForProvider.Description = aws.String("other") }),
-			mock: &fake.MockEC2Client{MockDescribeSecurityGroups: func(context.Context, *svcsdk.DescribeSecurityGroupsInput) (*svcsdk.DescribeSecurityGroupsOutput, error) {
+			mock: &fake.MockClient{MockDescribeSecurityGroups: func(context.Context, *svcsdk.DescribeSecurityGroupsInput) (*svcsdk.DescribeSecurityGroupsOutput, error) {
 				return observed(), nil
 			}},
 			want: want{externalName: testID, err: true},
@@ -301,7 +301,7 @@ func TestAdoptExistingByName(t *testing.T) {
 			d := tc.describe
 			d.unexpect = func(msg string) { t.Error(msg) }
 			rec := &recorder{}
-			e := newTestExternal(&fake.MockEC2Client{MockDescribeSecurityGroups: d.mock})
+			e := newTestExternal(&fake.MockClient{MockDescribeSecurityGroups: d.mock})
 			e.record = rec
 
 			obs, err := e.Observe(context.Background(), tc.cr)
@@ -341,7 +341,7 @@ func TestAdoptExistingByName(t *testing.T) {
 
 func TestAdoptingWrapper(t *testing.T) {
 	rec := &recorder{}
-	got, ok := adoptingWrapper(rec)(newExternal(nil, &fake.MockEC2Client{}, nil)).(*adoptingExternal)
+	got, ok := adoptingWrapper(rec)(newExternal(nil, &fake.MockClient{}, nil)).(*adoptingExternal)
 	if !ok {
 		t.Fatalf("adoptingWrapper() returned %T, want *adoptingExternal", got)
 	}
@@ -358,7 +358,7 @@ func TestCreate(t *testing.T) {
 		return nil, apiErr("InvalidGroup.NotFound")
 	}
 	cases := map[string]struct {
-		mock        *fake.MockEC2Client
+		mock        *fake.MockClient
 		cancelled   bool
 		wantErr     bool
 		wantErrText string
@@ -367,19 +367,19 @@ func TestCreate(t *testing.T) {
 		wantDeletes int
 	}{
 		"Success": {
-			mock:        &fake.MockEC2Client{MockCreateSecurityGroup: created},
+			mock:        &fake.MockClient{MockCreateSecurityGroup: created},
 			wantRevokes: 2,
 		},
 		"DefaultEgressAlreadyGone": {
-			mock: &fake.MockEC2Client{MockCreateSecurityGroup: created, MockRevokeSecurityGroupEgress: func(context.Context, *svcsdk.RevokeSecurityGroupEgressInput) (*svcsdk.RevokeSecurityGroupEgressOutput, error) {
+			mock: &fake.MockClient{MockCreateSecurityGroup: created, MockRevokeSecurityGroupEgress: func(context.Context, *svcsdk.RevokeSecurityGroupEgressInput) (*svcsdk.RevokeSecurityGroupEgressOutput, error) {
 				return nil, apiErr("InvalidPermission.NotFound")
 			}},
 			wantRevokes: 2,
 		},
 		"RetryUntilGroupVisible": {
-			mock: func() *fake.MockEC2Client {
+			mock: func() *fake.MockClient {
 				n := 0
-				return &fake.MockEC2Client{MockCreateSecurityGroup: created, MockRevokeSecurityGroupEgress: func(context.Context, *svcsdk.RevokeSecurityGroupEgressInput) (*svcsdk.RevokeSecurityGroupEgressOutput, error) {
+				return &fake.MockClient{MockCreateSecurityGroup: created, MockRevokeSecurityGroupEgress: func(context.Context, *svcsdk.RevokeSecurityGroupEgressInput) (*svcsdk.RevokeSecurityGroupEgressOutput, error) {
 					if n++; n < 3 {
 						return nil, apiErr("InvalidGroup.NotFound")
 					}
@@ -389,7 +389,7 @@ func TestCreate(t *testing.T) {
 			wantRevokes: 4,
 		},
 		"RollbackOnRevokeFailure": {
-			mock: &fake.MockEC2Client{MockCreateSecurityGroup: created, MockRevokeSecurityGroupEgress: func(context.Context, *svcsdk.RevokeSecurityGroupEgressInput) (*svcsdk.RevokeSecurityGroupEgressOutput, error) {
+			mock: &fake.MockClient{MockCreateSecurityGroup: created, MockRevokeSecurityGroupEgress: func(context.Context, *svcsdk.RevokeSecurityGroupEgressInput) (*svcsdk.RevokeSecurityGroupEgressOutput, error) {
 				return nil, apiErr("UnauthorizedOperation")
 			}},
 			wantErr:     true,
@@ -398,7 +398,7 @@ func TestCreate(t *testing.T) {
 			wantDeletes: 1,
 		},
 		"RollbackFails": {
-			mock: &fake.MockEC2Client{MockCreateSecurityGroup: created,
+			mock: &fake.MockClient{MockCreateSecurityGroup: created,
 				MockRevokeSecurityGroupEgress: func(context.Context, *svcsdk.RevokeSecurityGroupEgressInput) (*svcsdk.RevokeSecurityGroupEgressOutput, error) {
 					return nil, apiErr("UnauthorizedOperation")
 				},
@@ -411,14 +411,14 @@ func TestCreate(t *testing.T) {
 			wantDeletes: 1,
 		},
 		"GroupNeverVisibleRollsBack": {
-			mock:        &fake.MockEC2Client{MockCreateSecurityGroup: created, MockRevokeSecurityGroupEgress: groupNotFound},
+			mock:        &fake.MockClient{MockCreateSecurityGroup: created, MockRevokeSecurityGroupEgress: groupNotFound},
 			wantErr:     true,
 			wantErrText: errRevokeEgress,
 			wantRevokes: 3, // first try plus one per revokeBackoff entry
 			wantDeletes: 1,
 		},
 		"CancelledWhileRetryingRollsBack": {
-			mock:        &fake.MockEC2Client{MockCreateSecurityGroup: created, MockRevokeSecurityGroupEgress: groupNotFound},
+			mock:        &fake.MockClient{MockCreateSecurityGroup: created, MockRevokeSecurityGroupEgress: groupNotFound},
 			cancelled:   true,
 			wantErr:     true,
 			wantErrText: "context canceled",
@@ -426,7 +426,7 @@ func TestCreate(t *testing.T) {
 			wantDeletes: 1,
 		},
 		"CreateFails": {
-			mock: &fake.MockEC2Client{MockCreateSecurityGroup: func(context.Context, *svcsdk.CreateSecurityGroupInput) (*svcsdk.CreateSecurityGroupOutput, error) {
+			mock: &fake.MockClient{MockCreateSecurityGroup: func(context.Context, *svcsdk.CreateSecurityGroupInput) (*svcsdk.CreateSecurityGroupOutput, error) {
 				return nil, apiErr("InvalidGroup.Duplicate")
 			}},
 			wantErr:     true,
@@ -487,7 +487,7 @@ func TestUpdateTags(t *testing.T) {
 			{Key: aws.String("aws:cloudformation:stack-name"), Value: aws.String("x")},
 		}
 	})
-	m := &fake.MockEC2Client{}
+	m := &fake.MockClient{}
 	if _, err := newTestExternal(m).Update(context.Background(), cr); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
@@ -518,7 +518,7 @@ func TestDelete(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			cr := group(withExternalName(testID), func(cr *svcapitypes.SecurityGroup) { cr.Spec.ForProvider.GroupName = aws.String(testName) })
-			m := &fake.MockEC2Client{MockDeleteSecurityGroup: func(context.Context, *svcsdk.DeleteSecurityGroupInput) (*svcsdk.DeleteSecurityGroupOutput, error) {
+			m := &fake.MockClient{MockDeleteSecurityGroup: func(context.Context, *svcsdk.DeleteSecurityGroupInput) (*svcsdk.DeleteSecurityGroupOutput, error) {
 				return &svcsdk.DeleteSecurityGroupOutput{}, tc.err
 			}}
 			_, err := newTestExternal(m).Delete(context.Background(), cr)

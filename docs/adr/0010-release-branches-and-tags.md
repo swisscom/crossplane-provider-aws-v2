@@ -11,9 +11,8 @@ they run without taking new, possibly breaking, features.
 
 The CI comes from the Crossplane provider template: it builds and publishes
 packages to a registry when credentials are configured, and promotes them to
-channels. The provider isn't published under crossplane-contrib, and there
-are no credentials for a public registry yet. Swisscom builds the package
-from the source in its own CI and pushes it to an internal registry.
+channels. There are no credentials for a public registry yet; users build
+the package from the source and push it to their own registry.
 
 Options considered: trunk only (tags on `main`, no way to patch an old
 version without its newer changes); development on release branches

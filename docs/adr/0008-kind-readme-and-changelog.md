@@ -1,7 +1,9 @@
 # 0008. Per-kind README and a root changelog for history
 
 - Status: Accepted; the history table's commit column is superseded by
-  [0013](0013-kind-history-links-pull-requests.md)
+  [0013](0013-kind-history-links-pull-requests.md); releases started with
+  0.1.0, see [0010](0010-release-branches-and-tags.md) for the changelog
+  sections
 - Date: 2026-10-09
 
 ## Context

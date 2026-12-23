@@ -68,9 +68,11 @@ compiles after `make generate`.
   (`internal/utils/compare`); hand-written ones should build on it.
   If a hook is missing, change the template in `codegen/templates`, regenerate,
   don't edit `zz_` files.
-- Validate spec values in hooks (`preCreate`, `isUpToDate`), not with CEL
-  (`x-kubernetes-validations`): CEL can't see AWS state or values filled in
-  by references ([ADR 0009](docs/adr/0009-ec2-security-group-model.md)).
+- Validate spec values of managed resources in hooks (`preCreate`,
+  `isUpToDate`), not with CEL (`x-kubernetes-validations`): CEL can't see
+  AWS state or values filled in by references
+  ([ADR 0009](docs/adr/0009-ec2-security-group-model.md)). Provider configs
+  have neither and use CEL for required options (ADR 0011).
 - Need another SDK operation in the controller? Add it to
   `apis/<svc>/codegen.yaml` and run `make services`.
 - API types keep ACK's `*int64`/`[]*string`; the SDK v2 uses `*int32`/`[]string`.

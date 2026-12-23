@@ -34,7 +34,7 @@ is generated from scratch; the `Origin` section of its README says the same.
 | `internal/controller/<svc>/<kind>/README.md` | Kind documentation: origin, behavior, limitations, history |
 | `internal/clients/aws` | ProviderConfig → `aws.Config`, usage tracker, error helpers, connection secret keys |
 | `internal/clients/<svc>`, `internal/utils/*` | Hand-written helpers (mostly imported) |
-| `internal/clients/<svc>/fake/zz_fake.go` | Generated fake SDK client for tests (`fake: false` in `codegen.yaml` for rds, docdb) |
+| `internal/clients/<svc>/fake/zz_fake.go` | Generated fake SDK client for tests (`fake: false` in `codegen.yaml` for rds, docdb, kms) |
 | `codegen/` | Separate Go module: generator (`cmd/generate`), importer (`cmd/import`), templates |
 | `package/crds` | Generated CRDs |
 | `build/` | Crossplane build submodule (`make submodules`) — don't edit |
@@ -93,7 +93,10 @@ compiles after `make generate`.
   conversation, review requests, internal tickets, repositories or teams;
   no rejected alternatives or "not included" notes unless users would
   expect it otherwise.
-- Changes reach `main` through pull requests, not direct pushes. Fixes for a
+- Changes reach `main` through pull requests, not direct pushes, merged
+  with a merge commit, never squashed: fold fixups into the commit they
+  belong to before the merge
+  ([ADR 0015](docs/adr/0015-merge-commits-keep-history.md)). Fixes for a
   released version are backported to `release-X.Y`; releases are tags
   ([docs/development.md#releasing](docs/development.md#releasing)).
 - Definition of done: `docs/development.md#definition-of-done`.

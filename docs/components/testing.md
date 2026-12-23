@@ -20,7 +20,8 @@
   or that it was *not* called
   ([code generator](code-generator.md#inputs-and-outputs)). The rds and
   docdb fakes are hand-written, ported from provider-aws (`fake: false` in
-  `codegen.yaml`); the docdb one records calls in `Called`.
+  `codegen.yaml`); the docdb one records calls in `Called`. The kms fake is
+  hand-written too, as its tests check the order of the calls (`Ops`).
 - **Events**: give the code under test a small recorder that appends
   `event.Event`s to a slice and compare it with `cmp.Diff`
   (`TestAdoptExistingByName` in ec2 SecurityGroup).

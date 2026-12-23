@@ -55,7 +55,8 @@ fake: false                # don't generate internal/clients/<svc>/fake/zz_fake.
 The generated fake has a `Mock<Op>` function field per operation of the
 `Client` interfaces (unset: empty output) and records every input in
 `Calls[<operation>]`. rds and docdb set `fake: false`: their fakes were
-ported from provider-aws in another style, which the imported tests use.
+ported from provider-aws in another style, which the imported tests use;
+kms sets it as its tests check the order of the calls (`Ops`).
 Mocks of other services' clients (servicecatalog `MockCloudFormationClient`)
 are hand-written next to the generated file.
 
@@ -262,7 +263,7 @@ cd codegen && go run ./cmd/generate --registries-only --output ..   # after remo
   field that provider-aws had added by hand (docdb
   `DBInstance.CACertificateIdentifier`); remove the custom one.
 - Adding a `clientOperations` entry changes the `Client` interface; the
-  generated fake follows, but the hand-written fakes of rds and docdb
+  generated fake follows, but the hand-written fakes of rds, docdb and kms
   (`fake: false`) need the new operation by hand.
 - `ignore.resource_names` takes AWS model names (`Vpc`, `DhcpOptions`), not
   the kind names the generator derives (`VPC`, `DHCPOptions`). `--list-kinds`

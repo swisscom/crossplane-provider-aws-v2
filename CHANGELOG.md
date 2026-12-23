@@ -12,13 +12,19 @@ migration notes here
 
 ### Added
 
+- kms: `Key` (key policy, enabled state, automatic rotation, tags;
+  deletion schedules the key for deletion after `pendingWindowInDays`, and
+  a deletion scheduled outside Crossplane is cancelled), `Alias` and
+  `Grant`, both referencing a `Key` in the same namespace. Examples:
+  `examples/kms/`.
 - servicecatalog: `ProvisionedProduct`, with drift detection of the product,
   version, provisioning parameters (read from the CloudFormation stack) and
   tags, and the outputs in the status. Tags are managed exactly, removals
   included, with an added `aws2.crossplane.io/tag-set` tag;
   `tagsIgnore` lists tags that are neither compared nor changed. If a
   product doesn't allow tag updates, tags aren't updated and the
-  `TagsSynced` condition is False. Parameters not set in the spec keep their value on update.
+  `TagsSynced` condition is False. Parameters not set in the spec keep
+  their value on update.
   Service Catalog responses that rarely change are cached to reduce paid
   API calls.
   Example:

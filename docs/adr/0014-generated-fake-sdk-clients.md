@@ -24,7 +24,7 @@ the function-field fakes keep tests readable without a mock framework.
 `MockClient`, which implements the `Client` interfaces of all kinds of the
 service. Unset `Mock<Op>` fields return empty outputs; every input is
 recorded in `Calls[<operation>]`. Services whose tests use a hand-written
-fake set `fake: false` in `apis/<svc>/codegen.yaml` (rds, docdb). Mocks of
+fake set `fake: false` in `apis/<svc>/codegen.yaml` (rds, docdb, kms). Mocks of
 other services' clients (servicecatalog `MockCloudFormationClient`) stay
 hand-written next to the generated file.
 
@@ -33,4 +33,5 @@ hand-written next to the generated file.
 - New kinds and `clientOperations` entries need no fake changes.
 - All generated fakes have the same type name and behavior.
 - rds and docdb fakes stay hand-written until their imported tests are
-  moved to `MockClient`; then remove `fake: false`.
+  moved to `MockClient`, kms until its tests no longer check the order of
+  the calls (`Ops`); then remove `fake: false`.

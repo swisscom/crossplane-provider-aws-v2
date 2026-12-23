@@ -1,0 +1,19 @@
+# provider-aws-v2 codegen settings of this service, see docs/architecture.md.
+clientOperations:
+  Key:
+  - CancelKeyDeletion
+  - DisableKey
+  - DisableKeyRotation
+  - EnableKey
+  - EnableKeyRotation
+  - GetKeyPolicy
+  - GetKeyRotationStatus
+  - ListResourceTags
+  - PutKeyPolicy
+  - TagResource
+  - UntagResource
+  - UpdateKeyDescription
+# The fake client is hand-written (internal/clients/kms/fake): the tests
+# check the order of the calls (Ops), which the generated fake does not
+# record.
+fake: false

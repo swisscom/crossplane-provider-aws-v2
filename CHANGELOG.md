@@ -16,7 +16,9 @@ migration notes here
   `provider_aws_api_calls_total` by service, operation and result, and,
   for the kinds listed in `--managed-resource-metrics` (off by default),
   `provider_aws_managed_resource_api_calls_total` and
-  `provider_aws_managed_resource_reconciles_total` per managed resource
+  `provider_aws_managed_resource_reconciles_total` per managed resource;
+  for ProvisionedProduct also the hits and misses of its Service Catalog
+  caches (`provider_aws_servicecatalog_cache_lookups_total`)
   ([docs/components/metrics.md](docs/components/metrics.md)).
 - kms: `Key` (key policy, enabled state, automatic rotation, tags;
   deletion schedules the key for deletion after `pendingWindowInDays`, and

@@ -113,6 +113,13 @@ func RemoveStaleManagedResourceMetrics(ctx context.Context, interval, staleAfter
 	}
 }
 
+// ManagedResourceMetricsEnabled reports whether managed resources of the
+// kind have metrics of their own, for controllers that add metrics of
+// their kind (e.g. cache lookups).
+func ManagedResourceMetricsEnabled(gvk schema.GroupVersionKind) bool {
+	return managedResourceMetrics.enabled(gvk)
+}
+
 type resourceMetrics struct {
 	kinds map[string]bool
 	now   func() time.Time

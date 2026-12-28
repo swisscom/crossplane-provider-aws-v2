@@ -170,6 +170,11 @@ While the status is `UNDER_CHANGE` or `PLAN_IN_PROGRESS`, the resource is
 up to date and the drift calls (`DescribeProduct`, `DescribeStacks`, the
 tag check) are skipped.
 
+With `ProvisionedProduct.servicecatalog` in `--managed-resource-metrics`,
+cache hits and misses are counted in
+`provider_aws_servicecatalog_cache_lookups_total`
+([metrics](../../../../docs/components/metrics.md)).
+
 The TTLs mean different things. A product can change under the same name;
 most changes (a new, recreated or removed version) are noticed right away,
 as a cached product is described again when it doesn't agree with what

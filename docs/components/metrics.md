@@ -23,6 +23,7 @@ which managed resource.
 | `provider_aws_api_calls_total` | `service`, `operation`, `result` | always |
 | `provider_aws_managed_resource_api_calls_total` | `group`, `kind`, `namespace`, `name`, `service`, `operation` | for the kinds in `--managed-resource-metrics` |
 | `provider_aws_managed_resource_reconciles_total` | `group`, `kind`, `namespace`, `name` | for the kinds in `--managed-resource-metrics` |
+| `provider_aws_servicecatalog_cache_lookups_total` | `cache`, `result` | if `ProvisionedProduct.servicecatalog` (or `*`) is in `--managed-resource-metrics` |
 
 - `service` is the AWS service called, as the name of its SDK package
   (`servicecatalog`, `cloudformation`, `rds`, `sts`); a kind can call
@@ -35,6 +36,11 @@ which managed resource.
 - A reconcile counts when the controller connects to AWS, so
   `provider_aws_managed_resource_api_calls_total / provider_aws_managed_resource_reconciles_total`
   is the number of requests per reconcile.
+- `provider_aws_servicecatalog_cache_lookups_total` counts the lookups of
+  the ProvisionedProduct caches of Service Catalog responses: `cache` is
+  `product`, `record`, `outputs` or `tag_updates`, `result` is `hit` or
+  `miss`. A miss is followed by a request; a hit saves one. It is counted
+  in the controller, as a hit sends no request the middleware could see.
 
 ### Enabling the managed resource metrics
 
@@ -75,6 +81,10 @@ sum by (namespace, name) (rate(provider_aws_managed_resource_api_calls_total{kin
 
 # Updates per resource in the last hour (a loop repeats them)
 sum by (namespace, name) (increase(provider_aws_managed_resource_api_calls_total{operation="UpdateProvisionedProduct"}[1h]))
+
+# Share of ProvisionedProduct cache lookups answered from the cache
+sum by (cache) (rate(provider_aws_servicecatalog_cache_lookups_total{result="hit"}[1h]))
+  / sum by (cache) (rate(provider_aws_servicecatalog_cache_lookups_total[1h]))
 
 # Throttled requests by operation
 sum by (service, operation) (rate(provider_aws_api_calls_total{result="ThrottlingException"}[5m]))

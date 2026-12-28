@@ -5,7 +5,8 @@
 Prometheus metrics of the AWS API requests the provider makes, exported
 with the controller-runtime metrics of the provider (`:8080/metrics`). They
 complement the metrics of crossplane-runtime
-(`crossplane_managed_resource_*`, which describe resources, not AWS calls).
+(`crossplane_managed_resource_*`, which describe resources, not AWS calls;
+[below](#metrics-of-crossplane-runtime)).
 
 ## Why
 
@@ -88,6 +89,34 @@ sum by (cache) (rate(provider_aws_servicecatalog_cache_lookups_total{result="hit
 
 # Throttled requests by operation
 sum by (service, operation) (rate(provider_aws_api_calls_total{result="ThrottlingException"}[5m]))
+```
+
+## Metrics of crossplane-runtime
+
+The managed reconciler of crossplane-runtime adds metrics per kind (label
+`gvk`), always on:
+
+| Metric | Type | Meaning |
+|--------|------|---------|
+| `crossplane_managed_resource_exists` | gauge | number of managed resources of the kind |
+| `crossplane_managed_resource_ready` | gauge | number with `Ready=True` |
+| `crossplane_managed_resource_synced` | gauge | number with `Synced=True` |
+| `crossplane_managed_resource_first_time_to_reconcile_seconds` | histogram | time from creation until the controller first saw the resource |
+| `crossplane_managed_resource_first_time_to_readiness_seconds` | histogram | time from creation until the resource was first ready |
+| `crossplane_managed_resource_deletion_seconds` | histogram | time a deletion took |
+| `crossplane_managed_resource_drift_seconds` | histogram | time since the previous successful reconcile when drift was found |
+
+The three gauges are recomputed every `--poll-state-metric` (default 5s)
+by each activated kind's controller, from the informer cache: no requests
+to the API server or to AWS. Values below the Prometheus scrape interval
+don't make them more current. The flag must be positive; the gauges can't
+be switched off.
+
+Resources out of sync per kind, e.g. next to the AWS requests of that
+kind:
+
+```promql
+crossplane_managed_resource_exists - crossplane_managed_resource_synced
 ```
 
 ## How it works

@@ -174,7 +174,8 @@ func TestRemoveStaleManagedResourceMetrics(t *testing.T) {
 
 // TestNewConfigCountsRequests checks that a config from NewConfig counts the
 // STS requests of its credentials providers (web identity, then assume role),
-// and every other request once.
+// and every other request once, and that configs built for later reconciles
+// reuse the credentials unless the assume role options differ.
 func TestNewConfigCountsRequests(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Amz-Target") != "" { // CloudWatch Logs (JSON protocol)
@@ -204,17 +205,21 @@ func TestNewConfigCountsRequests(t *testing.T) {
 		AssumeRoleWithWebIdentity: &v1alpha1.AssumeRoleWithWebIdentityOptions{RoleARN: "arn:aws:iam::123456789012:role/web", TokenFile: &token},
 		AssumeRole:                &v1alpha1.AssumeRoleOptions{RoleARN: "arn:aws:iam::123456789012:role/r"},
 	}
-	cfg, err := NewConfig(context.Background(), nil, spec, "", "eu-central-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cloudwatchlogs.NewFromConfig(cfg).DescribeLogGroups(context.Background(), &cloudwatchlogs.DescribeLogGroupsInput{}); err != nil {
-		t.Fatal(err)
+	other := *spec
+	other.AssumeRole = &v1alpha1.AssumeRoleOptions{RoleARN: spec.AssumeRole.RoleARN, ExternalID: aws.String("tenant-b")}
+	for _, s := range []*v1alpha1.ProviderConfigSpec{spec, spec, &other} {
+		cfg, err := NewConfig(context.Background(), nil, s, "", "eu-central-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cloudwatchlogs.NewFromConfig(cfg).DescribeLogGroups(context.Background(), &cloudwatchlogs.DescribeLogGroupsInput{}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for k, want := range map[[2]string]float64{
 		{"sts", "AssumeRoleWithWebIdentity"}:    1,
-		{"sts", "AssumeRole"}:                   1,
-		{"cloudwatchlogs", "DescribeLogGroups"}: 1,
+		{"sts", "AssumeRole"}:                   2,
+		{"cloudwatchlogs", "DescribeLogGroups"}: 3,
 	} {
 		if got := testutil.ToFloat64(apiCalls.WithLabelValues(k[0], k[1], resultSuccess)); got != want {
 			t.Errorf("api_calls_total{service=%q, operation=%q} = %v, want %v", k[0], k[1], got, want)
@@ -222,14 +227,17 @@ func TestNewConfigCountsRequests(t *testing.T) {
 	}
 }
 
-// resetDefaultConfig makes the next defaultConfig load the config again, and
-// the one after the test too.
+// resetDefaultConfig makes the next defaultConfig load the config again and
+// drops the shared credentials, also after the test.
 func resetDefaultConfig(t *testing.T) {
 	t.Helper()
 	reset := func() {
 		defaultMu.Lock()
 		defaultCfg = nil
 		defaultMu.Unlock()
+		credentialCachesMu.Lock()
+		clear(credentialCaches)
+		credentialCachesMu.Unlock()
 	}
 	reset()
 	t.Cleanup(reset)

@@ -19,6 +19,9 @@ package aws
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"slices"
 	"sync"
@@ -138,23 +141,34 @@ func GetProviderConfigSpec(ctx context.Context, kube client.Client, ref Provider
 // is not empty, the credentials Secret must be in that namespace.
 func NewConfig(ctx context.Context, kube client.Client, spec *v1alpha1.ProviderConfigSpec, secretNamespace, region string) (aws.Config, error) {
 	var cfg aws.Config
+	// base identifies the credentials of the source, for the shared cache
+	// of assume role credentials.
+	var base string
 	var err error
 
 	switch spec.Credentials.Source {
 	case v1alpha1.CredentialsSourceSecret:
-		cfg, err = secretConfig(ctx, kube, spec.Credentials.SecretRef, secretNamespace, region)
+		cfg, base, err = secretConfig(ctx, kube, spec.Credentials.SecretRef, secretNamespace, region)
 	case v1alpha1.CredentialsSourceIRSA, v1alpha1.CredentialsSourcePodIdentity:
+		base = "default"
 		cfg, err = defaultConfig(ctx, region)
 	case v1alpha1.CredentialsSourceWebIdentity:
-		cfg, err = webIdentityConfig(ctx, spec.AssumeRoleWithWebIdentity, region)
+		cfg, base, err = webIdentityConfig(ctx, spec.AssumeRoleWithWebIdentity, region)
 	default:
 		return aws.Config{}, errors.Errorf("%s: %q", errUnknownSource, spec.Credentials.Source)
 	}
 	if err != nil {
 		return aws.Config{}, err
 	}
-	if spec.AssumeRole != nil {
-		cfg.Credentials = aws.NewCredentialsCache(stscreds.NewAssumeRoleProvider(sts.NewFromConfig(cfg), spec.AssumeRole.RoleARN, assumeRoleOptions(spec.AssumeRole)))
+	if o := spec.AssumeRole; o != nil {
+		opts, err := json.Marshal(o)
+		if err != nil {
+			return aws.Config{}, err
+		}
+		stsCfg := cfg
+		cfg.Credentials = sharedCredentials("assume-role|"+base+"|"+string(opts), func() aws.CredentialsProvider {
+			return stscreds.NewAssumeRoleProvider(sts.NewFromConfig(stsCfg), o.RoleARN, assumeRoleOptions(o))
+		})
 	}
 	if spec.Endpoint != nil && spec.Endpoint.URL != "" {
 		cfg.BaseEndpoint = aws.String(spec.Endpoint.URL)
@@ -162,35 +176,41 @@ func NewConfig(ctx context.Context, kube client.Client, spec *v1alpha1.ProviderC
 	return cfg, nil
 }
 
-func secretConfig(ctx context.Context, kube client.Client, ref *xpv2.SecretKeySelector, namespace, region string) (aws.Config, error) {
+// secretConfig returns a config with the credentials of a Secret, and a
+// hash of them that identifies them without containing them.
+func secretConfig(ctx context.Context, kube client.Client, ref *xpv2.SecretKeySelector, namespace, region string) (aws.Config, string, error) {
 	if ref == nil {
-		return aws.Config{}, errors.New(errNoSecretRef)
+		return aws.Config{}, "", errors.New(errNoSecretRef)
 	}
 	if namespace != "" && ref.Namespace != namespace {
-		return aws.Config{}, errors.New(errSecretOtherNS)
+		return aws.Config{}, "", errors.New(errSecretOtherNS)
 	}
 	s := &corev1.Secret{}
 	if err := kube.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: ref.Namespace}, s); err != nil {
-		return aws.Config{}, errors.Wrap(err, errGetSecret)
+		return aws.Config{}, "", errors.Wrap(err, errGetSecret)
 	}
 	creds, err := ParseCredentials(s.Data[ref.Key], DefaultProfile)
 	if err != nil {
-		return aws.Config{}, errors.Wrap(err, errParseCreds)
+		return aws.Config{}, "", errors.Wrap(err, errParseCreds)
 	}
-	return config.LoadDefaultConfig(ctx,
+	cfg, err := config.LoadDefaultConfig(ctx,
 		config.WithRegion(region),
 		config.WithCredentialsProvider(credentials.StaticCredentialsProvider{Value: creds}),
 		withRecordRequests,
 	)
+	sum := sha256.Sum256([]byte(creds.AccessKeyID + "\x00" + creds.SecretAccessKey + "\x00" + creds.SessionToken))
+	return cfg, "secret|" + hex.EncodeToString(sum[:]), err
 }
 
-func webIdentityConfig(ctx context.Context, o *v1alpha1.AssumeRoleWithWebIdentityOptions, region string) (aws.Config, error) {
+// webIdentityConfig returns a config with web identity credentials, and the
+// key of their shared cache.
+func webIdentityConfig(ctx context.Context, o *v1alpha1.AssumeRoleWithWebIdentityOptions, region string) (aws.Config, string, error) {
 	if o == nil {
-		return aws.Config{}, errors.New(errNoWebIdentity)
+		return aws.Config{}, "", errors.New(errNoWebIdentity)
 	}
 	cfg, err := defaultConfig(ctx, region)
 	if err != nil {
-		return aws.Config{}, err
+		return aws.Config{}, "", err
 	}
 	tokenFile := webIdentityTokenFileDefaultPath
 	if p := os.Getenv(webIdentityTokenFileEnv); p != "" {
@@ -199,14 +219,38 @@ func webIdentityConfig(ctx context.Context, o *v1alpha1.AssumeRoleWithWebIdentit
 	if o.TokenFile != nil && *o.TokenFile != "" {
 		tokenFile = *o.TokenFile
 	}
-	cfg.Credentials = aws.NewCredentialsCache(stscreds.NewWebIdentityRoleProvider(
-		sts.NewFromConfig(cfg), o.RoleARN, stscreds.IdentityTokenFile(tokenFile),
-		func(wo *stscreds.WebIdentityRoleOptions) {
-			if o.RoleSessionName != nil {
-				wo.RoleSessionName = *o.RoleSessionName
-			}
-		}))
-	return cfg, nil
+	key := "web-identity|" + o.RoleARN + "|" + tokenFile + "|" + aws.ToString(o.RoleSessionName)
+	stsCfg := cfg
+	cfg.Credentials = sharedCredentials(key, func() aws.CredentialsProvider {
+		return stscreds.NewWebIdentityRoleProvider(
+			sts.NewFromConfig(stsCfg), o.RoleARN, stscreds.IdentityTokenFile(tokenFile),
+			func(wo *stscreds.WebIdentityRoleOptions) {
+				if o.RoleSessionName != nil {
+					wo.RoleSessionName = *o.RoleSessionName
+				}
+			})
+	})
+	return cfg, key, nil
+}
+
+var (
+	credentialCachesMu sync.Mutex
+	credentialCaches   = map[string]*aws.CredentialsCache{}
+)
+
+// sharedCredentials returns the credentials cache for key, created with
+// newProvider the first time. Configs are built per reconcile; sharing the
+// cache makes STS issue credentials once per expiry instead of once per
+// reconcile. The key must identify everything the credentials depend on.
+func sharedCredentials(key string, newProvider func() aws.CredentialsProvider) *aws.CredentialsCache {
+	credentialCachesMu.Lock()
+	defer credentialCachesMu.Unlock()
+	c, ok := credentialCaches[key]
+	if !ok {
+		c = aws.NewCredentialsCache(newProvider())
+		credentialCaches[key] = c
+	}
+	return c
 }
 
 func assumeRoleOptions(o *v1alpha1.AssumeRoleOptions) func(*stscreds.AssumeRoleOptions) {

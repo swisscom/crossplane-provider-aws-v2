@@ -38,6 +38,12 @@ migration notes here
   Example:
   `examples/servicecatalog/provisionedproduct.yaml`.
 
+### Fixed
+
+- Credentials from `WebIdentity` and `assumeRole` are reused across
+  reconciles until they expire. Before, every reconcile of every managed
+  resource requested new credentials from STS.
+
 ## [0.2.0] - 2026-11-09
 
 ### Added

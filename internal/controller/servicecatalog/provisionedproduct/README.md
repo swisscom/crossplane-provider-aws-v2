@@ -226,4 +226,5 @@ restarts.
 
 | Date | PR | Change |
 |------|--------|--------|
-| 2026-12-17 | | Added: generated from scratch, with hand-written drift detection against the CloudFormation stack, `UsePreviousValue` for unset parameters, resolution of product and version names, exact tags with a tag-set tag, and caching of Service Catalog reads |
+| 2026-12-23 | [#12](https://github.com/swisscom/crossplane-provider-aws-v2/pull/12) | Added: generated from scratch, with hand-written drift detection against the CloudFormation stack, `UsePreviousValue` for unset parameters, resolution of product and version names, exact tags with a tag-set tag, and caching of Service Catalog reads |
+| 2026-12-28 | | Cache hits and misses counted in `provider_aws_servicecatalog_cache_lookups_total` with the managed resource metrics |

@@ -68,6 +68,39 @@ spec:
 - Providers without safe-start (e.g. crossplane-contrib/provider-aws v1)
   always get all their kinds activated, whatever the MRAPs say.
 
+### Metrics
+
+Besides the metrics of crossplane-runtime (`crossplane_managed_resource_*`),
+the provider exports `provider_aws_api_calls_total`: every AWS API request,
+by service, operation and result (e.g. `ThrottlingException`). Some AWS
+APIs, e.g. Service Catalog, bill read requests too.
+
+Per managed resource, the requests and reconciles are counted only for the
+kinds listed in `--managed-resource-metrics` (environment variable
+`MANAGED_RESOURCE_METRICS`), as `<Kind>.<service>` or `*`; it is empty by
+default, as every resource adds series:
+
+```yaml
+apiVersion: pkg.crossplane.io/v1beta1
+kind: DeploymentRuntimeConfig
+metadata:
+  name: provider-aws-v2
+spec:
+  deploymentTemplate:
+    spec:
+      selector: {}
+      template:
+        spec:
+          containers:
+            - name: package-runtime
+              env:
+                - name: MANAGED_RESOURCE_METRICS
+                  value: ProvisionedProduct.servicecatalog,DBInstance.rds
+```
+
+A listed kind that isn't activated has no effect. Metric names, labels and
+example queries: [docs/components/metrics.md](docs/components/metrics.md).
+
 ## Project layout
 
 ```

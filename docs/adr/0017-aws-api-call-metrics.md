@@ -24,11 +24,15 @@ adds to the `aws.Config` each connector builds per reconcile, after the
 retry middleware, so every attempt counts:
 
 - `provider_aws_api_calls_total{service, operation, result}`, always on.
-- `provider_aws_managed_resource_api_calls_total{group, kind, namespace,
-  name, service, operation}` and
-  `provider_aws_managed_resource_reconciles_total{group, kind, namespace,
-  name}`, only for the kinds listed in `--managed-resource-metrics`
+- `provider_aws_managed_resource_api_calls_total{group, kind, mr_namespace,
+  mr_name, service, operation}` and
+  `provider_aws_managed_resource_reconciles_total{group, kind, mr_namespace,
+  mr_name}`, only for the kinds listed in `--managed-resource-metrics`
   (`<Kind>.<service>` or `*`), off by default.
+
+The managed resource is in `mr_namespace` and `mr_name`: a `namespace`
+label would collide with the `namespace` target label that a Kubernetes
+scrape adds for the provider pod.
 
 The series of a managed resource are removed when it hasn't been reconciled
 for three poll intervals (at least 30 minutes).

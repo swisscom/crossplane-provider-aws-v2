@@ -22,10 +22,15 @@ which managed resource.
 | Metric | Labels | Enabled |
 |--------|--------|---------|
 | `provider_aws_api_calls_total` | `service`, `operation`, `result` | always |
-| `provider_aws_managed_resource_api_calls_total` | `group`, `kind`, `namespace`, `name`, `service`, `operation` | for the kinds in `--managed-resource-metrics` |
-| `provider_aws_managed_resource_reconciles_total` | `group`, `kind`, `namespace`, `name` | for the kinds in `--managed-resource-metrics` |
+| `provider_aws_managed_resource_api_calls_total` | `group`, `kind`, `mr_namespace`, `mr_name`, `service`, `operation` | for the kinds in `--managed-resource-metrics` |
+| `provider_aws_managed_resource_reconciles_total` | `group`, `kind`, `mr_namespace`, `mr_name` | for the kinds in `--managed-resource-metrics` |
 | `provider_aws_servicecatalog_cache_lookups_total` | `cache`, `result` | if `ProvisionedProduct.servicecatalog` (or `*`) is in `--managed-resource-metrics` |
 
+- `mr_namespace` and `mr_name` are the namespace and name of the managed
+  resource. They aren't called `namespace` and `name`, because a
+  Kubernetes scrape (e.g. a `PodMonitor`) adds a `namespace` label with
+  the namespace of the provider pod and, without `honorLabels`, renames a
+  `namespace` label of the metric to `exported_namespace`.
 - `service` is the AWS service called, as the name of its SDK package
   (`servicecatalog`, `cloudformation`, `rds`, `sts`); a kind can call
   several services. `operation` is the AWS operation (`DescribeStacks`).
@@ -77,11 +82,11 @@ start from zero, which `rate()` and `increase()` handle.
 
 ```promql
 # Requests per reconcile, per resource
-sum by (namespace, name) (rate(provider_aws_managed_resource_api_calls_total{kind="ProvisionedProduct", service="servicecatalog"}[1h]))
-  / sum by (namespace, name) (rate(provider_aws_managed_resource_reconciles_total{kind="ProvisionedProduct"}[1h]))
+sum by (mr_namespace, mr_name) (rate(provider_aws_managed_resource_api_calls_total{kind="ProvisionedProduct", service="servicecatalog"}[1h]))
+  / sum by (mr_namespace, mr_name) (rate(provider_aws_managed_resource_reconciles_total{kind="ProvisionedProduct"}[1h]))
 
 # Updates per resource in the last hour (a loop repeats them)
-sum by (namespace, name) (increase(provider_aws_managed_resource_api_calls_total{operation="UpdateProvisionedProduct"}[1h]))
+sum by (mr_namespace, mr_name) (increase(provider_aws_managed_resource_api_calls_total{operation="UpdateProvisionedProduct"}[1h]))
 
 # Share of ProvisionedProduct cache lookups answered from the cache
 sum by (cache) (rate(provider_aws_servicecatalog_cache_lookups_total{result="hit"}[1h]))

@@ -56,13 +56,13 @@ var (
 		Namespace: metricsNamespace,
 		Name:      "managed_resource_api_calls_total",
 		Help:      "AWS API requests made for a managed resource, by AWS service and operation. Every attempt counts, retries included.",
-	}, []string{"group", "kind", "namespace", "name", "service", "operation"})
+	}, []string{"group", "kind", "mr_namespace", "mr_name", "service", "operation"})
 
 	mrReconciles = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Namespace: metricsNamespace,
 		Name:      "managed_resource_reconciles_total",
 		Help:      "Reconciles of a managed resource that connected to AWS.",
-	}, []string{"group", "kind", "namespace", "name"})
+	}, []string{"group", "kind", "mr_namespace", "mr_name"})
 )
 
 // Collectors returns the Prometheus collectors of the AWS API metrics, to be
@@ -169,7 +169,7 @@ func (r *resourceMetrics) removeStale(staleAfter time.Duration) {
 		if r.now().Sub(seen) < staleAfter {
 			continue
 		}
-		labels := prometheus.Labels{"group": id.group, "kind": id.kind, "namespace": id.namespace, "name": id.name}
+		labels := prometheus.Labels{"group": id.group, "kind": id.kind, "mr_namespace": id.namespace, "mr_name": id.name}
 		mrAPICalls.DeletePartialMatch(labels)
 		mrReconciles.Delete(labels)
 		delete(r.lastSeen, id)

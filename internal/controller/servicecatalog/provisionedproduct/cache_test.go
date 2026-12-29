@@ -27,6 +27,8 @@ import (
 	svcsdktypes "github.com/aws/aws-sdk-go-v2/service/servicecatalog/types"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/google/go-cmp/cmp"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	svcapitypes "github.com/swisscom/crossplane-provider-aws-v2/apis/servicecatalog/v1alpha1"
 )
@@ -79,7 +81,7 @@ func observe(t *testing.T, c *caches, m mocks, cr *svcapitypes.ProvisionedProduc
 
 func TestCachesAcrossReconciles(t *testing.T) {
 	clk := &clock{t: time.Unix(0, 0)}
-	c := newCaches(clk.now)
+	c := newCaches(clk.now, nil)
 	m := mock(detail(), completedRecord(), "Size", "small")
 	cr := provisionedProduct(withNames, withLastParams("Size", "small"), withTags("team", "a"))
 
@@ -101,7 +103,7 @@ func TestCachesAcrossReconciles(t *testing.T) {
 }
 
 func TestCachesNewProvisioningRecord(t *testing.T) {
-	c := newCaches((&clock{t: time.Unix(0, 0)}).now)
+	c := newCaches((&clock{t: time.Unix(0, 0)}).now, nil)
 	cr := provisionedProduct(withNames, withLastParams("Size", "small"), withTags("team", "a"))
 	observe(t, c, mock(detail(), completedRecord(), "Size", "small"), cr)
 
@@ -116,7 +118,7 @@ func TestCachesNewProvisioningRecord(t *testing.T) {
 }
 
 func TestCachesNoInProgressRecords(t *testing.T) {
-	c := newCaches((&clock{t: time.Unix(0, 0)}).now)
+	c := newCaches((&clock{t: time.Unix(0, 0)}).now, nil)
 	r := completedRecord()
 	r.Status = svcsdktypes.RecordStatusInProgress
 	m := mock(detail(), r, "Size", "small")
@@ -128,7 +130,7 @@ func TestCachesNoInProgressRecords(t *testing.T) {
 }
 
 func TestCachesScopedByProviderConfig(t *testing.T) {
-	c := newCaches((&clock{t: time.Unix(0, 0)}).now)
+	c := newCaches((&clock{t: time.Unix(0, 0)}).now, nil)
 	m := mock(detail(), completedRecord(), "Size", "small")
 	observe(t, c, m, provisionedProduct(withNames, withLastParams("Size", "small")))
 	other := provisionedProduct(withNames, withLastParams("Size", "small"), func(cr *svcapitypes.ProvisionedProduct) {
@@ -141,7 +143,7 @@ func TestCachesScopedByProviderConfig(t *testing.T) {
 }
 
 func TestCachesRefetchProductOnUnknownName(t *testing.T) {
-	c := newCaches((&clock{t: time.Unix(0, 0)}).now)
+	c := newCaches((&clock{t: time.Unix(0, 0)}).now, nil)
 	m := mock(detail(), completedRecord(), "Size", "small")
 	cr := provisionedProduct(withNames, withLastParams("Size", "small"), withTags("team", "a"))
 	observe(t, c, m, cr)
@@ -183,7 +185,7 @@ func TestCachesRefetchProductOnUnknownName(t *testing.T) {
 }
 
 func TestCachesRefetchProductOnChangedID(t *testing.T) {
-	c := newCaches((&clock{t: time.Unix(0, 0)}).now)
+	c := newCaches((&clock{t: time.Unix(0, 0)}).now, nil)
 	cr := provisionedProduct(withNames, withLastParams("Size", "small"), withTags("team", "a"))
 	observe(t, c, mock(detail(), completedRecord(), "Size", "small"), cr)
 
@@ -208,7 +210,7 @@ func TestCachesRefetchProductOnChangedID(t *testing.T) {
 }
 
 func TestCachesTagUpdates(t *testing.T) {
-	c := newCaches((&clock{t: time.Unix(0, 0)}).now)
+	c := newCaches((&clock{t: time.Unix(0, 0)}).now, nil)
 	cr := provisionedProduct(withNames, withLastParams("Size", "small"), withTags("team", "a"))
 	r := completedRecord()
 	r.RecordTags = append(r.RecordTags, svcsdktypes.RecordTag{Key: aws.String("old"), Value: aws.String("x")})
@@ -217,6 +219,28 @@ func TestCachesTagUpdates(t *testing.T) {
 	for i, want := range []int{1, 0} {
 		if got := observe(t, c, m, cr)["DescribeProvisioningParameters"]; got != want {
 			t.Errorf("reconcile %d: DescribeProvisioningParameters called %d times, want %d", i+1, got, want)
+		}
+	}
+}
+
+func TestCachesLookupMetrics(t *testing.T) {
+	lookups := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "test_lookups_total"}, []string{"cache", "result"})
+	clk := &clock{t: time.Unix(0, 0)}
+	c := newCaches(clk.now, lookups)
+	m := mock(detail(), completedRecord(), "Size", "small")
+	cr := provisionedProduct(withNames, withLastParams("Size", "small"), withTags("team", "a"))
+	observe(t, c, m, cr)
+	observe(t, c, m, cr)
+
+	want := map[string]float64{
+		"product/miss": 1, "product/hit": 1,
+		"record/miss": 1, "record/hit": 1,
+		"outputs/miss": 1, "outputs/hit": 1,
+	}
+	for k, v := range want {
+		cache, result, _ := strings.Cut(k, "/")
+		if got := testutil.ToFloat64(lookups.WithLabelValues(cache, result)); got != v {
+			t.Errorf("lookups{cache=%q, result=%q} = %v, want %v", cache, result, got, v)
 		}
 	}
 }

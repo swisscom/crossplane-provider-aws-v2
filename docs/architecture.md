@@ -96,6 +96,7 @@ repository uses it, and its pitfalls.
 | ProviderConfig and AWS credentials | Turns a `(Cluster)ProviderConfig` into an `aws.Config` | [provider-config.md](components/provider-config.md) |
 | Testing | Unit tests with SDK fakes, envtest, generator tests | [testing.md](components/testing.md) |
 | Build and packaging | Make, build submodule, image, xpkg, local cluster | [build.md](components/build.md) |
+| AWS API call metrics | Prometheus metrics of the AWS requests, per resource optionally | [metrics.md](components/metrics.md) |
 
 ## Where code comes from
 

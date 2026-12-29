@@ -41,6 +41,14 @@ Code path: `awsclient.GetConfig(ctx, kube, tracker, mr, region)` →
 `GetProviderConfigSpec` → `NewConfig`. The generated connector calls it
 with `spec.forProvider.region` (IAM: the global region).
 
+**Credentials are shared across reconciles**: the config is built per
+reconcile, but the credentials of the SDK default chain (`IRSA`,
+`PodIdentity`) are loaded once, and those of `WebIdentity` and `assumeRole`
+are cached per process, keyed by everything they depend on (role ARN, token
+file, session name, the `assumeRole` options and the base credentials; a
+`Secret` by a hash of its keys). STS issues credentials once per expiry,
+not once per reconcile.
+
 **Usage tracking**: `GetConfig` records a `ProviderConfigUsage` per MR, so a
 `(Cluster)ProviderConfig` can't be deleted while MRs use it
 (`internal/controller/config`).
@@ -68,4 +76,7 @@ stored there too. Connection details go only to
   reference any `ClusterProviderConfig`; restrict that with an admission
   policy if needed ([ADR 0011](../adr/0011-credentials-sources.md)).
 - `endpoint.url` overrides the endpoint for **all** services of the config
-  (meant for LocalStack and tests).
+  (meant for LocalStack and tests). It doesn't apply to the STS requests
+  that get credentials.
+- A credentials cache is kept for every distinct set of credentials the
+  provider has used, until it restarts; rotated Secrets add an entry each.

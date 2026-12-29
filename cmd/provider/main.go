@@ -17,10 +17,12 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/alecthomas/kingpin/v2"
@@ -32,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	changelogsv1alpha1 "github.com/crossplane/crossplane-runtime/v2/apis/changelogs/proto/v1alpha1"
@@ -49,6 +52,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 
 	"github.com/swisscom/crossplane-provider-aws-v2/apis"
+	awsclient "github.com/swisscom/crossplane-provider-aws-v2/internal/clients/aws"
 	awscontroller "github.com/swisscom/crossplane-provider-aws-v2/internal/controller"
 	"github.com/swisscom/crossplane-provider-aws-v2/internal/version"
 )
@@ -61,13 +65,15 @@ func main() {
 
 		syncInterval            = app.Flag("sync", "How often all resources will be double-checked for drift from the desired state.").Short('s').Default("1h").Duration()
 		pollInterval            = app.Flag("poll", "How often individual resources will be checked for drift from the desired state").Default("1m").Duration()
-		pollStateMetricInterval = app.Flag("poll-state-metric", "State metric recording interval").Default("5s").Duration()
+		pollStateMetricInterval = app.Flag("poll-state-metric", "How often the crossplane_managed_resource_exists/ready/synced gauges are recomputed from the cache. Must be positive.").Default("5s").Duration()
 
 		maxReconcileRate = app.Flag("max-reconcile-rate", "The global maximum rate per second at which resources may checked for drift from the desired state.").Default("10").Int()
 
 		enableManagementPolicies = app.Flag("enable-management-policies", "Enable support for Management Policies.").Default("true").Envar("ENABLE_MANAGEMENT_POLICIES").Bool()
 		enableChangeLogs         = app.Flag("enable-changelogs", "Enable support for capturing change logs during reconciliation.").Default("false").Envar("ENABLE_CHANGE_LOGS").Bool()
 		changelogsSocketPath     = app.Flag("changelogs-socket-path", "Path for changelogs socket (if enabled)").Default("/var/run/changelogs/changelogs.sock").Envar("CHANGELOGS_SOCKET_PATH").String()
+
+		managedResourceMetrics = app.Flag("managed-resource-metrics", "Kinds whose managed resources have AWS API call metrics of their own, comma-separated, as <Kind>.<service> (e.g. ProvisionedProduct.servicecatalog), or * for all kinds. Off by default: every resource adds series.").Default("").Envar("MANAGED_RESOURCE_METRICS").String()
 
 		enableSecretCache = app.Flag("enable-secret-cache", "Enable caching of Secret objects. When true, Secrets are served from the informer cache instead of direct API calls. This reduces API server load but increases memory usage.").Default("true").Envar("ENABLE_SECRET_CACHE").Bool()
 	)
@@ -142,6 +148,18 @@ func main() {
 
 	metrics.Registry.MustRegister(metricRecorder)
 	metrics.Registry.MustRegister(stateMetrics)
+	metrics.Registry.MustRegister(awsclient.Collectors()...)
+
+	if *managedResourceMetrics != "" {
+		kingpin.FatalIfError(awsclient.EnableManagedResourceMetrics(strings.Split(*managedResourceMetrics, ",")), "Cannot enable managed resource metrics")
+		log.Info("Managed resource metrics enabled", "kinds", *managedResourceMetrics)
+		// A resource reconciles at least every poll interval; its series are
+		// removed when it hasn't for longer, i.e. it was deleted.
+		staleAfter := max(3**pollInterval, 30*time.Minute)
+		kingpin.FatalIfError(mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+			return awsclient.RemoveStaleManagedResourceMetrics(ctx, 5*time.Minute, staleAfter)
+		})), "Cannot add the removal of stale metrics")
+	}
 
 	o := controller.Options{
 		Logger:                  log,

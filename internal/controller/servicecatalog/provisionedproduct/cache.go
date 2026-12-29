@@ -24,6 +24,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	svcsdk "github.com/aws/aws-sdk-go-v2/service/servicecatalog"
 	svcsdktypes "github.com/aws/aws-sdk-go-v2/service/servicecatalog/types"
+	"github.com/prometheus/client_golang/prometheus"
 
 	svcapitypes "github.com/swisscom/crossplane-provider-aws-v2/apis/servicecatalog/v1alpha1"
 )
@@ -58,13 +59,36 @@ type caches struct {
 	tagUpdates *ttlCache[bool]
 }
 
-func newCaches(now func() time.Time) *caches {
-	return &caches{
-		products: newTTLCache[*svcsdk.DescribeProductOutput](productTTL, now),
-		records:  newTTLCache[*svcsdktypes.RecordDetail](recordTTL, now),
-		outputs:  newTTLCache[[]svcsdktypes.RecordOutput](outputsTTL, now),
+// cacheLookups counts the lookups of the caches, if the managed resource
+// metrics of ProvisionedProduct are enabled.
+var cacheLookups = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Namespace: "provider_aws",
+	Subsystem: "servicecatalog",
+	Name:      "cache_lookups_total",
+	Help:      "Lookups of the Service Catalog response caches of ProvisionedProduct, by cache and result (hit or miss). A miss is followed by an AWS API request.",
+}, []string{"cache", "result"})
 
-		tagUpdates: newTTLCache[bool](tagUpdatesTTL, now),
+// newCaches returns the caches. With lookups, every lookup is counted in it.
+func newCaches(now func() time.Time, lookups *prometheus.CounterVec) *caches {
+	return &caches{
+		products:   newTTLCache[*svcsdk.DescribeProductOutput](productTTL, now, counter(lookups, "product")),
+		records:    newTTLCache[*svcsdktypes.RecordDetail](recordTTL, now, counter(lookups, "record")),
+		outputs:    newTTLCache[[]svcsdktypes.RecordOutput](outputsTTL, now, counter(lookups, "outputs")),
+		tagUpdates: newTTLCache[bool](tagUpdatesTTL, now, counter(lookups, "tag_updates")),
+	}
+}
+
+func counter(lookups *prometheus.CounterVec, cache string) func(hit bool) {
+	if lookups == nil {
+		return nil
+	}
+	hit, miss := lookups.WithLabelValues(cache, "hit"), lookups.WithLabelValues(cache, "miss")
+	return func(h bool) {
+		if h {
+			hit.Inc()
+		} else {
+			miss.Inc()
+		}
 	}
 }
 
@@ -93,6 +117,8 @@ type ttlCache[V any] struct {
 	ttl     time.Duration
 	now     func() time.Time
 	entries map[string]ttlEntry[V]
+	// lookup, if set, is called with the result of every get.
+	lookup func(hit bool)
 }
 
 type ttlEntry[V any] struct {
@@ -100,15 +126,19 @@ type ttlEntry[V any] struct {
 	expires time.Time
 }
 
-func newTTLCache[V any](ttl time.Duration, now func() time.Time) *ttlCache[V] {
-	return &ttlCache[V]{ttl: ttl, now: now, entries: map[string]ttlEntry[V]{}}
+func newTTLCache[V any](ttl time.Duration, now func() time.Time, lookup func(hit bool)) *ttlCache[V] {
+	return &ttlCache[V]{ttl: ttl, now: now, entries: map[string]ttlEntry[V]{}, lookup: lookup}
 }
 
 func (c *ttlCache[V]) get(key string) (V, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.entries[key]
-	if !ok || !c.now().Before(e.expires) {
+	hit := ok && c.now().Before(e.expires)
+	if c.lookup != nil {
+		c.lookup(hit)
+	}
+	if !hit {
 		var zero V
 		return zero, false
 	}

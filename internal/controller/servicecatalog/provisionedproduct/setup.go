@@ -36,10 +36,12 @@ import (
 	"github.com/crossplane/crossplane-runtime/v2/pkg/reconciler/managed"
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	svcapitypes "github.com/swisscom/crossplane-provider-aws-v2/apis/servicecatalog/v1alpha1"
 	awsclient "github.com/swisscom/crossplane-provider-aws-v2/internal/clients/aws"
@@ -71,6 +73,8 @@ const (
 	msgPlanInProgress = "the provisioned product is awaiting plan approval"
 
 	msgTagUpdatesNotAllowed = "the tags differ from the spec, but the product doesn't allow tag updates (RESOURCE_UPDATE constraint with TagUpdatesOnProvisionedProduct: ALLOWED), so they aren't updated"
+
+	errRegisterMetrics = "cannot register the cache metrics"
 
 	errDescribeRecord     = "cannot describe the provisioning record"
 	errDescribeProduct    = "cannot describe the product"
@@ -115,7 +119,14 @@ type cloudFormationClient interface {
 
 func init() {
 	configure = func(mgr ctrl.Manager, _ controller.Options) ([]option, []managed.ReconcilerOption, error) {
-		c := &customConnector{kube: mgr.GetClient(), usage: awsclient.NewUsageTracker(mgr.GetClient()), caches: newCaches(time.Now)}
+		var lookups *prometheus.CounterVec
+		if awsclient.ManagedResourceMetricsEnabled(svcapitypes.ProvisionedProductGroupVersionKind) {
+			if err := metrics.Registry.Register(cacheLookups); err != nil {
+				return nil, nil, errors.Wrap(err, errRegisterMetrics)
+			}
+			lookups = cacheLookups
+		}
+		c := &customConnector{kube: mgr.GetClient(), usage: awsclient.NewUsageTracker(mgr.GetClient()), caches: newCaches(time.Now, lookups)}
 		return nil, []managed.ReconcilerOption{managed.WithTypedExternalConnector[*svcapitypes.ProvisionedProduct](c)}, nil
 	}
 }

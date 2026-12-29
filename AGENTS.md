@@ -32,7 +32,7 @@ is generated from scratch; the `Origin` section of its README says the same.
 | `internal/controller/<svc>/<kind>/zz_*.go` | Generated controller — never edit |
 | `internal/controller/<svc>/<kind>/setup.go` | Hand-written hooks, wired via `configure`/`wrapExternal` in `init()` |
 | `internal/controller/<svc>/<kind>/README.md` | Kind documentation: origin, behavior, limitations, history |
-| `internal/clients/aws` | ProviderConfig → `aws.Config`, usage tracker, error helpers, connection secret keys |
+| `internal/clients/aws` | ProviderConfig → `aws.Config`, usage tracker, AWS API call metrics, error helpers, connection secret keys |
 | `internal/clients/<svc>`, `internal/utils/*` | Hand-written helpers (mostly imported) |
 | `internal/clients/<svc>/fake/zz_fake.go` | Generated fake SDK client for tests (`fake: false` in `codegen.yaml` for rds, docdb, kms) |
 | `codegen/` | Separate Go module: generator (`cmd/generate`), importer (`cmd/import`), templates |

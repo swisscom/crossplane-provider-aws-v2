@@ -1,0 +1,9 @@
+# provider-aws-v2 codegen settings of this service, see docs/architecture.md.
+clientOperations:
+  Policy:
+  - CreatePolicyVersion
+  - DeletePolicyVersion
+  - GetPolicyVersion
+  - ListPolicyVersions
+  - TagPolicy
+  - UntagPolicy

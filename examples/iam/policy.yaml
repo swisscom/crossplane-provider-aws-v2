@@ -1,0 +1,33 @@
+# Customer managed IAM policy. IAM is global: there is no region.
+apiVersion: iam.aws2.crossplane.io/v1alpha1
+kind: Policy
+metadata:
+  namespace: default
+  name: example-read-bucket
+  annotations:
+    # The policy name; defaults to metadata.name. Needed for names that
+    # metadata.name can't hold, e.g. with upper case letters.
+    crossplane.io/external-name: ExampleReadBucket
+spec:
+  providerConfigRef:
+    kind: ProviderConfig
+    name: default
+  forProvider:
+    # path and description can't be changed after creation.
+    path: /example/
+    description: Read objects of the example bucket
+    # A change creates a new policy version and sets it as default.
+    policyDocument: |
+      {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": ["s3:GetObject"],
+            "Resource": "arn:aws:s3:::example-bucket/*"
+          }
+        ]
+      }
+    tags:
+      - key: team
+        value: example

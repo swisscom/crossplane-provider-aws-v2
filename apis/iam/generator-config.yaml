@@ -1,0 +1,39 @@
+# ACK generator config of iam, see docs/components/ack-code-generator.md.
+# List all kinds with `cd codegen && go run ./cmd/generate --service iam --list-kinds`.
+ignore:
+    operations:
+        # GetPolicy reads one policy by its ARN
+        - ListPolicies
+    resource_names:
+        - AccessKey
+        - AccountAlias
+        - DelegationRequest
+        - Group
+        - InstanceProfile
+        - LoginProfile
+        - OpenIDConnectProvider
+        - PolicyVersion
+        - Role
+        - SAMLProvider
+        - ServiceLinkedRole
+        - ServiceSpecificCredential
+        - User
+        - VirtualMFADevice
+        - WorkloadIdentityProvider
+        - WorkloadIdentityProviderOutboundSigner
+        - WorkloadIdentityTemplate
+    field_paths:
+        # the policy name is the external name; the ARN is built from it
+        - CreatePolicyInput.PolicyName
+        - GetPolicyInput.PolicyArn
+        - DeletePolicyInput.PolicyArn
+resources:
+    Policy:
+        exceptions:
+            errors:
+                404:
+                    code: NoSuchEntity
+        fields:
+            # optional for Observe-only resources; preCreate requires it
+            PolicyDocument:
+                is_required: false

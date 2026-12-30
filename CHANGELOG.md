@@ -20,6 +20,11 @@ migration notes here
   for ProvisionedProduct also the hits and misses of its Service Catalog
   caches (`provider_aws_servicecatalog_cache_lookups_total`)
   ([docs/components/metrics.md](docs/components/metrics.md)).
+- iam: `Policy`, a customer managed policy with its document and tags,
+  identified by its name (external name) and path. A changed document
+  becomes a new default policy version; the oldest non-default version
+  is deleted when IAM's limit of 5 is reached.
+  Example: `examples/iam/policy.yaml`.
 - kms: `Key` (key policy, enabled state, automatic rotation, tags;
   deletion schedules the key for deletion after `pendingWindowInDays`, and
   a deletion scheduled outside Crossplane is cancelled), `Alias` and
